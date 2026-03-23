@@ -53,7 +53,7 @@ onMounted(async () => {
   loading.value = true
   // 加载截止日期
   try {
-    const { data: semData } = await axios.get(`${API}/semesters/active`)
+    const { data: semData } = await axios.get(`${API}/semesters/active`, { headers: { Authorization: `Bearer ${token}` } })
     if (semData.data?.submit_deadline) {
       submitDeadline.value = semData.data.submit_deadline
       countdownTimer = setInterval(() => { now.value = Date.now() }, 30000)
