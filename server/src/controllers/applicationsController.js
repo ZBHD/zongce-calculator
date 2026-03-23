@@ -17,10 +17,14 @@ async function list(req, res) {
     if (status) { conditions.push('a.status = ?'); values.push(status); }
     const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
     const [rows] = await pool.query(
-      `SELECT a.*, u.name AS student_name, u.student_id, m.name AS metric_name
+      `SELECT a.*, u.name AS student_name, u.student_id, m.name AS metric_name,
+              ap.reason AS appeal_reason
        FROM applications a
        JOIN users u ON a.user_id = u.id
        JOIN metrics m ON a.metric_id = m.id
+       LEFT JOIN appeals ap ON ap.application_id = a.id AND ap.id = (
+         SELECT MAX(id) FROM appeals WHERE application_id = a.id
+       )
        ${where} ORDER BY a.created_at DESC`,
       values
     );
@@ -111,10 +115,10 @@ async function review(req, res) {
       return res.status(400).json({ success: false, message: 'status 必须为 approved 或 rejected' });
     }
 
-    // 若未传 score_approved，回退到 score_claimed
+    // 驳回时 score_approved 置为 NULL，通过时若未传则回退到 score_claimed
     const [appBase] = await pool.query('SELECT score_claimed FROM applications WHERE id=?', [req.params.id]);
     if (!appBase.length) return res.status(404).json({ success: false, message: '记录不存在' });
-    let finalScore = (rawScore !== undefined && rawScore !== null) ? rawScore : appBase[0].score_claimed;
+    let finalScore = status === 'rejected' ? null : ((rawScore !== undefined && rawScore !== null) ? rawScore : appBase[0].score_claimed);
     const warnings = [];
 
     if (status === 'approved' && rawScore > 0) {

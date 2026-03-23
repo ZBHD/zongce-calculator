@@ -37,7 +37,13 @@ const batchRejectRemark = ref('')
 const exportingRanking = ref(false)
 const exportingAcademic = ref(false)
 const rankingClass = ref('')
-const activeSemesterId = ref(1)
+const activeSemesterId = ref(null)
+async function loadActiveSemester() {
+  try {
+    const { data } = await axiosAuth.get('/semesters/active')
+    if (data.data?.id) activeSemesterId.value = data.data.id
+  } catch {}
+}
 const classList = ref([])
 
 async function loadClasses() {
@@ -48,13 +54,14 @@ async function loadClasses() {
 }
 
 async function exportMaterials() {
+  if (!activeSemesterId.value) { ElMessage.warning('未找到活跃学期'); return }
   exporting.value = true
   try {
-    const res = await axiosAuth.get('/export/materials/1', { responseType: 'blob' })
+    const res = await axiosAuth.get(`/export/materials/${activeSemesterId.value}`, { responseType: 'blob' })
     const url = URL.createObjectURL(res.data)
     const a = document.createElement('a')
     a.href = url
-    a.download = `佐证材料_第1学期.zip`
+    a.download = `佐证材料_学期${activeSemesterId.value}.zip`
     a.click()
     URL.revokeObjectURL(url)
     exported.value = true
@@ -71,7 +78,7 @@ function parseExtraData(val) {
   try { return typeof val === 'string' ? JSON.parse(val) : val } catch { return null }
 }
 
-onMounted(() => { fetchAll(); loadClasses() })
+onMounted(() => { fetchAll(); loadClasses(); loadActiveSemester() })
 
 async function fetchAll() {
   loading.value = true
@@ -118,7 +125,7 @@ function formatTime(val) {
 
 async function doReview(status) {
   const app = current.value
-  const scoreApproved = status === 'approved' ? approvedScore.value : 0
+  const scoreApproved = status === 'approved' ? approvedScore.value : undefined
   try {
     await ElMessageBox.confirm(
       status === 'approved'
@@ -335,6 +342,7 @@ async function postAnnouncement() {
             <span class="row-meta">{{ app.student_name }} · {{ app.student_id }}</span>
           </div>
           <div class="row-right">
+            <span v-if="app.appeal_reason" class="status-tag appealing" style="margin-right:6px;font-size:13px;max-width:none">{{ app.appeal_reason.slice(0, 50) }}{{ app.appeal_reason.length > 50 ? '…' : '' }}</span>
             <span class="status-tag appealing">申诉中</span>
             <span class="row-score">{{ app.score_claimed }} 分</span>
           </div>
@@ -411,6 +419,14 @@ async function postAnnouncement() {
             <div class="info-item full" v-if="current.reviewer_name || current.reviewed_at">
               <span class="info-label">审批信息</span>
               <span class="info-val">{{ current.reviewer_name || '审核员' }} · {{ formatTime(current.reviewed_at) }}</span>
+            </div>
+            <div class="info-item full" v-if="current.status === 'rejected' && current.review_remark">
+              <span class="info-label">驳回理由</span>
+              <span class="info-val" style="color:#C8392B">{{ current.review_remark }}</span>
+            </div>
+            <div class="info-item full" v-if="current.status === 'appealing' && current.appeal_reason">
+              <span class="info-label">申诉理由</span>
+              <span class="info-val" style="color:#F59E0B">{{ current.appeal_reason }}</span>
             </div>
             <div class="info-item full" v-if="current.remark">
               <span class="info-label">学生备注</span>

@@ -28,6 +28,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **新增功能时**，理解功能内容后自动更新 `D:\zongce-calculator\README.md` 的功能介绍部分，在对应功能描述后标注版本号，格式如：`查看申请记录 *(v0.1.0)*`
 
+- **部署方式**：服务器无法访问 GitHub，必须通过以下流程部署：
+  1. 本地修改完成后，`git add` + `git commit` + `git push` 推送到 GitHub
+  2. SSH 登录服务器后执行：`cd /var/www/zongce-calculator && git pull && cd client && npm run build`（如仅改后端则不需要 build，改为 `pm2 restart zongce-server`）
+  3. **禁止用 scp 直接传文件**，统一走 git 流程
+
 ## Project Overview
 
 **综测计算器 (Zongce Calculator)** is a web/mini-program application for automating the student comprehensive quality evaluation (综合测评, 综测) process at Chinese universities. The project targets the School of Information Engineering at Handan University (邯郸学院信息工程学院) as the initial pilot, with plans to expand to other universities.

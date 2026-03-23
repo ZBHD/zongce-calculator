@@ -49,13 +49,18 @@ onMounted(async () => {
   if (!isAdmin.value) {
     try {
       const token = localStorage.getItem('token')
-      const { data } = await axios.get(
-        `${import.meta.env.VITE_API_URL || 'http://localhost:3000/api'}/calculate/from-db/${user.value.id}/1`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      )
-      if (data.success) {
-        currentScore.value = data.data.total
-        scoreDetail.value = data.data
+      const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+      const semRes = await axios.get(`${API}/semesters/active`, { headers: { Authorization: `Bearer ${token}` } })
+      const semId = semRes.data?.data?.id
+      if (semId) {
+        const { data } = await axios.get(
+          `${API}/calculate/from-db/${user.value.id}/${semId}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        )
+        if (data.success) {
+          currentScore.value = data.data.total
+          scoreDetail.value = data.data
+        }
       }
     } catch {}
   }

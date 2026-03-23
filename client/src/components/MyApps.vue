@@ -135,6 +135,10 @@ onMounted(loadApps)
           <span class="app-name">{{ app.metric_name }}</span>
           <div class="app-right">
             <span
+              v-if="app.status === 'rejected' && app.review_remark"
+              style="color:var(--accent);font-size:13px;margin-right:6px"
+            >{{ app.review_remark.slice(0, 50) }}{{ app.review_remark.length > 50 ? '…' : '' }}</span>
+            <span
               class="app-status"
               :style="{ color: statusMap[app.status]?.color }"
             >{{ statusMap[app.status]?.label }}</span>
@@ -181,7 +185,8 @@ onMounted(loadApps)
               <span class="tl-status-tag" :class="log.status">{{ { pending: '待审核', approved: '已通过', rejected: '已驳回', submitted: '已提交' }[log.status] || log.status }}</span>
               <span class="tl-time">{{ new Date(log.created_at).toLocaleString('zh-CN', { hour12: false }) }}</span>
             </div>
-            <div class="tl-remark" v-if="log.remark">{{ log.remark }}</div>
+            <div class="tl-remark" v-if="log.comment">{{ log.comment }}</div>
+            <div class="tl-remark" v-else style="color:var(--text-muted)">该用户未提供理由</div>
             <div class="tl-operator" v-if="log.operator_name">操作人：{{ log.operator_name }}</div>
           </div>
         </div>
