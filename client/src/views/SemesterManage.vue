@@ -64,7 +64,13 @@ async function saveSemester() {
 
 async function activateSemester(row) {
   try {
-    await ax.put(`/semesters/${row.id}`, { ...row, status: 'active' })
+    await ax.put(`/semesters/${row.id}`, {
+      ...row,
+      start_date: row.start_date ? row.start_date.slice(0, 10) : null,
+      end_date: row.end_date ? row.end_date.slice(0, 10) : null,
+      submit_deadline: row.submit_deadline ? row.submit_deadline.slice(0, 10) : null,
+      is_active: 1
+    })
     ElMessage.success(`「${row.name}」已激活`)
     fetchList()
   } catch (e) { ElMessage.error(e.response?.data?.message || '激活失败') }
