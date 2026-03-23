@@ -4,6 +4,8 @@ import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const baseUrl = API.replace('/api', '')
+const resolveUrl = (url) => url.startsWith('http') ? url : baseUrl + url
 const token = localStorage.getItem('token')
 const axiosAuth = axios.create({
   baseURL: API,
@@ -100,7 +102,7 @@ function openDetail(row) {
 }
 
 function openImage(url) {
-  currentImage.value = url.startsWith('http') ? url : `${(import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace('/api', '')}${url}`
+  currentImage.value = resolveUrl(url)
   imageVisible.value = true
 }
 
@@ -426,7 +428,7 @@ async function postAnnouncement() {
                 class="attach-item"
                 @click="openImage(url)"
               >
-                <img :src="url.startsWith('http') ? url : (import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace('/api', '') + url" class="attach-thumb" />
+                <img :src="resolveUrl(url)" class="attach-thumb" />
                 <span class="attach-idx">附件 {{ i + 1 }}</span>
               </div>
             </div>
