@@ -1,0 +1,191 @@
+CREATE DATABASE IF NOT EXISTS zongce_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE zongce_db;
+
+-- 用户表
+CREATE TABLE IF NOT EXISTS users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  student_id VARCHAR(20) NOT NULL UNIQUE COMMENT '学号',
+  name VARCHAR(50) NOT NULL COMMENT '姓名',
+  role ENUM('student','class_committee','admin') NOT NULL DEFAULT 'student' COMMENT '角色',
+  password VARCHAR(255) NOT NULL COMMENT '密码(bcrypt)',
+  class_name VARCHAR(50) COMMENT '班级',
+  is_first_login TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否首次登录',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 综测指标分类表（支持多级：一级分类->二级分类->具体指标）
+CREATE TABLE IF NOT EXISTS metric_categories (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  parent_id INT DEFAULT NULL COMMENT '父分类ID，NULL为一级',
+  name VARCHAR(100) NOT NULL COMMENT '分类名称',
+  level TINYINT NOT NULL DEFAULT 1 COMMENT '层级：1=一级,2=二级',
+  sort_order INT NOT NULL DEFAULT 0,
+  FOREIGN KEY (parent_id) REFERENCES metric_categories(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 综测指标表
+CREATE TABLE IF NOT EXISTS metrics (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  category_id INT NOT NULL COMMENT '所属二级分类',
+  name VARCHAR(200) NOT NULL COMMENT '指标名称',
+  description TEXT COMMENT '说明',
+  score_type ENUM('fixed','tiered','formula') NOT NULL DEFAULT 'fixed' COMMENT '加分类型',
+  score_value DECIMAL(5,2) DEFAULT NULL COMMENT '固定分值',
+  score_config JSON DEFAULT NULL COMMENT '分级/公式配置',
+  max_score DECIMAL(5,2) DEFAULT NULL COMMENT '上限分值',
+  is_deduction TINYINT(1) DEFAULT 0 COMMENT '是否为扣分项',
+  is_one_time TINYINT(1) DEFAULT 0 COMMENT '是否只加一次',
+  requires_proof TINYINT(1) DEFAULT 1 COMMENT '是否需要证明材料',
+  sort_order INT DEFAULT 0,
+  is_active TINYINT(1) DEFAULT 1,
+  FOREIGN KEY (category_id) REFERENCES metric_categories(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 学期表
+CREATE TABLE IF NOT EXISTS semesters (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(50) NOT NULL COMMENT '如：2024-2025-1',
+  start_date DATE,
+  end_date DATE,
+  submit_deadline DATE COMMENT '申请截止日期',
+  is_active TINYINT(1) DEFAULT 0,
+  is_archived TINYINT(1) DEFAULT 0 COMMENT '是否已归档',
+  stats_snapshot JSON COMMENT '归档统计快照'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 学生申请记录表
+CREATE TABLE IF NOT EXISTS applications (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  semester_id INT NOT NULL,
+  metric_id INT NOT NULL,
+  score_claimed DECIMAL(5,2) NOT NULL COMMENT '学生申报分值',
+  score_approved DECIMAL(5,2) DEFAULT NULL COMMENT '审核通过分值',
+  status ENUM('pending','approved','rejected','appealing') NOT NULL DEFAULT 'pending',
+  remark VARCHAR(500) COMMENT '学生备注',
+  reviewer_id INT DEFAULT NULL COMMENT '审核人ID',
+  review_remark VARCHAR(500) COMMENT '审核意见',
+  reviewed_at TIMESTAMP NULL,
+  attachment_urls JSON DEFAULT NULL COMMENT '附件URL数组',
+  extra_data JSON DEFAULT NULL COMMENT '附加数据，如竞赛级别、名次等',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (semester_id) REFERENCES semesters(id),
+  FOREIGN KEY (metric_id) REFERENCES metrics(id),
+  FOREIGN KEY (reviewer_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 申诉表
+CREATE TABLE IF NOT EXISTS appeals (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  application_id INT NOT NULL COMMENT '关联申请记录',
+  user_id INT NOT NULL COMMENT '申诉人',
+  reason TEXT NOT NULL COMMENT '申诉理由',
+  attachment_urls JSON DEFAULT NULL COMMENT '补充材料URL数组',
+  status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  handler_id INT DEFAULT NULL COMMENT '处理人',
+  handler_remark VARCHAR(500),
+  handled_at TIMESTAMP NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (application_id) REFERENCES applications(id),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (handler_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 综测汇总表（每学期每学生的最终得分）
+CREATE TABLE IF NOT EXISTS score_summaries (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  semester_id INT NOT NULL,
+  academic_score DECIMAL(5,2) DEFAULT 0,
+  moral_score DECIMAL(5,2) DEFAULT 0,
+  physical_score DECIMAL(5,2) DEFAULT 0,
+  total_score DECIMAL(5,2) DEFAULT 0,
+  rank_in_class INT DEFAULT NULL,
+  is_finalized TINYINT(1) DEFAULT 0,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_user_semester (user_id, semester_id),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (semester_id) REFERENCES semesters(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 预置指标分类数据
+INSERT INTO metric_categories (id, parent_id, name, level, sort_order) VALUES
+(1, NULL, '学习成绩', 1, 1),
+(2, NULL, '思想道德素质', 1, 2),
+(3, NULL, '体美劳素质', 1, 3),
+(4, 1, '专业成绩', 2, 1),
+(5, 1, '专业技能', 2, 2),
+(6, 2, '思想素养基础', 2, 1),
+(7, 2, '思想素养实践', 2, 2),
+(8, 3, '体美劳基础', 2, 1),
+(9, 3, '体美劳实践', 2, 2);
+
+-- 预置常用指标
+INSERT INTO metrics (category_id, name, score_type, score_value, score_config, max_score, is_deduction, is_one_time, requires_proof, sort_order) VALUES
+-- 专业技能：扣分项
+(5, '课程不及格', 'fixed', -2.00, NULL, NULL, 1, 0, 0, 1),
+(5, '缺席教学实践', 'fixed', -2.00, NULL, NULL, 1, 0, 0, 2),
+-- 专业技能：证书
+(5, '英语四级', 'fixed', 4.00, NULL, NULL, 0, 1, 1, 3),
+(5, '英语六级', 'fixed', 6.00, NULL, NULL, 0, 1, 1, 4),
+(5, '普通话等级证书', 'tiered', NULL, '{"1a":3.5,"1b":3,"2a":2.5,"2b":2}', NULL, 0, 1, 1, 5),
+(5, '国家计算机等级证书', 'tiered', NULL, '{"1":1,"2":3,"3":4,"4":6}', NULL, 0, 1, 1, 6),
+(5, '职业资格证书', 'fixed', 3.00, NULL, 6.00, 0, 0, 1, 7),
+-- 竞赛
+(5, '学科竞赛（团体）', 'tiered', NULL, '{"national":[8,7,6,5,4],"provincial":[6,5,4,3,2],"city":[5,4.5,3.5,2.5,1.5],"school":[4,3.5,3,2,1],"college":[3,2.5,2,1,0.5]}', 8.00, 0, 0, 1, 8),
+(5, '学科竞赛（个人）', 'tiered', NULL, '{"national":[10,9,8,7,5],"provincial":[8,7,6,5,3],"city":[6,5,4,3,2],"school":[5,4,3,2,1],"college":[4,3,2,1.5,1]}', 10.00, 0, 0, 1, 9),
+(5, '论文发表', 'tiered', NULL, '{"A":[10,8,6,4],"B":[8,6,4,2],"C":[6,5,4,2],"D":[5,4,3,1],"E":[4,3,2,0.5]}', 10.00, 0, 0, 1, 10),
+(5, '发明专利', 'fixed', 10.00, NULL, 10.00, 0, 0, 1, 11),
+(5, '实用新型/软著/外观专利', 'fixed', 2.00, NULL, 10.00, 0, 0, 1, 12),
+(5, '教师科研/教研项目', 'fixed', 2.00, NULL, 6.00, 0, 0, 1, 13),
+(5, '创新创业孵化项目', 'fixed', 2.00, NULL, 4.00, 0, 0, 1, 14),
+-- 思想道德基础
+(6, '满足思想素养基础6项条件', 'fixed', 8.00, NULL, 8.00, 0, 0, 0, 1),
+-- 思想道德实践
+(7, '政治类集体活动', 'fixed', 0.50, NULL, 10.00, 0, 0, 0, 1),
+(7, '青年马克思主义者培训', 'fixed', 0.50, NULL, 5.00, 0, 0, 0, 2),
+(7, '校级文明宿舍', 'fixed', 3.00, NULL, 6.00, 0, 0, 1, 3),
+(7, '院级文明宿舍', 'fixed', 2.00, NULL, 6.00, 0, 0, 1, 4),
+(7, '宿舍流动红旗', 'fixed', 1.00, NULL, 6.00, 0, 0, 1, 5),
+(7, '班级学生干部', 'tiered', NULL, '{"monitor":3,"league":3,"academic":2,"other_class":1}', 10.00, 0, 0, 1, 6),
+(7, '学院学生会干部', 'tiered', NULL, '{"su1":5,"su2":4,"su3":4,"su_dept1":3,"su_dept23":2,"su_member":1}', 10.00, 0, 0, 1, 7),
+(7, '公益志愿活动', 'fixed', 0.50, NULL, 5.00, 0, 0, 1, 8),
+-- 体美劳实践
+(9, '青年志愿服务活动', 'fixed', 1.00, NULL, 5.00, 0, 0, 1, 1),
+(9, '参加社团', 'fixed', 2.00, NULL, 4.00, 0, 0, 1, 2),
+(9, '体育竞赛（团体）', 'tiered', NULL, '{"national":[8,7,6,5,4],"provincial":[6,5,4,3,2],"city":[5,4.5,3.5,2.5,1.5],"school":[4,3.5,3,2,1],"college":[3,2.5,2,1,0.5]}', 8.00, 0, 0, 1, 2),
+(9, '体育竞赛（个人）', 'tiered', NULL, '{"national":[10,9,8,7,4],"provincial":[8,7,6,5,3],"city":[6,5,4,3,2],"school":[5,4,3,2,1],"college":[4,3,2,1.5,1]}', 10.00, 0, 0, 1, 3),
+(9, '文艺竞赛（团体）', 'tiered', NULL, '{"national":[8,7,6,5,4],"provincial":[6,5,4,3,2],"city":[5,4.5,3.5,2.5,1.5],"school":[4,3.5,3,2,1],"college":[3,2.5,2,1,0.5]}', 8.00, 0, 0, 1, 4),
+(9, '文艺竞赛（个人）', 'tiered', NULL, '{"national":[10,9,8,7,4],"provincial":[8,7,6,5,3],"city":[6,5,4,3,2],"school":[5,4,3,2,1],"college":[4,3,2,1.5,1]}', 10.00, 0, 0, 1, 5),
+(9, '志愿劳动服务', 'fixed', 0.50, NULL, 5.00, 0, 0, 1, 6);
+
+-- 预置学期
+INSERT INTO semesters (name, start_date, end_date, submit_deadline, is_active) VALUES
+('2024-2025-2', '2025-02-24', '2025-07-11', '2025-03-07', 1);
+
+-- 申请时间线日志表
+CREATE TABLE IF NOT EXISTS application_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  application_id INT NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  comment TEXT,
+  operator_id INT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE CASCADE,
+  FOREIGN KEY (operator_id) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 公告表
+CREATE TABLE IF NOT EXISTS announcements (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(100) NOT NULL,
+  content TEXT NOT NULL,
+  priority ENUM('normal','urgent') DEFAULT 'normal',
+  created_by INT,
+  expires_at DATETIME NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

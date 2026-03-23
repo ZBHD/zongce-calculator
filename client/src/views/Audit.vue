@@ -1,0 +1,714 @@
+<script setup>
+import { ref, onMounted } from 'vue'
+import axios from 'axios'
+import { ElMessage, ElMessageBox } from 'element-plus'
+
+const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const token = localStorage.getItem('token')
+const axiosAuth = axios.create({
+  baseURL: API,
+  headers: { Authorization: `Bearer ${token}` },
+})
+
+const activeTab = ref('pending')
+const pendingList = ref([])
+const reviewedList = ref([])
+const appealingList = ref([])
+const loading = ref(false)
+const detailVisible = ref(false)
+const current = ref(null)
+const imageVisible = ref(false)
+const currentImage = ref('')
+const reviewRemark = ref('')
+const reviewing = ref(false)
+const approvedScore = ref(0)
+
+const exporting = ref(false)
+const exported = ref(false)
+
+// 批量操作
+const selectedIds = ref(new Set())
+const batchReviewing = ref(false)
+const batchRejectRemark = ref('')
+
+// 导出排名
+const exportingRanking = ref(false)
+const exportingAcademic = ref(false)
+const rankingClass = ref('')
+const activeSemesterId = ref(1)
+const classList = ref([])
+
+async function loadClasses() {
+  try {
+    const { data } = await axiosAuth.get('/users/classes')
+    classList.value = data.data || []
+  } catch {}
+}
+
+async function exportMaterials() {
+  exporting.value = true
+  try {
+    const res = await axiosAuth.get('/export/materials/1', { responseType: 'blob' })
+    const url = URL.createObjectURL(res.data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `佐证材料_第1学期.zip`
+    a.click()
+    URL.revokeObjectURL(url)
+    exported.value = true
+    ElMessage.success('下载成功，解压后按「学号-姓名/项目名称」目录查看')
+  } catch (e) {
+    ElMessage.error('导出失败：' + (e.response?.data?.message || e.message))
+  } finally {
+    exporting.value = false
+  }
+}
+
+function parseExtraData(val) {
+  if (!val) return null
+  try { return typeof val === 'string' ? JSON.parse(val) : val } catch { return null }
+}
+
+onMounted(() => { fetchAll(); loadClasses() })
+
+async function fetchAll() {
+  loading.value = true
+  selectedIds.value = new Set()
+  try {
+    const [p, a, r, ap] = await Promise.all([
+      axiosAuth.get('/applications?status=pending'),
+      axiosAuth.get('/applications?status=approved'),
+      axiosAuth.get('/applications?status=rejected'),
+      axiosAuth.get('/applications?status=appealing'),
+    ])
+    pendingList.value = p.data.data
+    appealingList.value = ap.data.data
+    reviewedList.value = [...a.data.data, ...r.data.data]
+      .sort((a, b) => new Date(b.reviewed_at) - new Date(a.reviewed_at))
+  } catch {
+    ElMessage.error('加载申请列表失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function openDetail(row) {
+  current.value = row
+  reviewRemark.value = row.review_remark || ''
+  approvedScore.value = row.score_claimed ?? 0
+  detailVisible.value = true
+}
+
+function openImage(url) {
+  currentImage.value = url.startsWith('http') ? url : `${(import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace('/api', '')}${url}`
+  imageVisible.value = true
+}
+
+function parseUrls(val) {
+  if (!val) return []
+  try { return JSON.parse(val) } catch { return [] }
+}
+
+function formatTime(val) {
+  if (!val) return '—'
+  return new Date(val).toLocaleString('zh-CN', { hour12: false })
+}
+
+async function doReview(status) {
+  const app = current.value
+  const scoreApproved = status === 'approved' ? approvedScore.value : 0
+  try {
+    await ElMessageBox.confirm(
+      status === 'approved'
+        ? `确认通过「${app.metric_name}」申请，批准 ${scoreApproved} 分？`
+        : `确认驳回「${app.metric_name}」申请？`,
+      status === 'approved' ? '通过审核' : '驳回申请',
+      { confirmButtonText: '确认', cancelButtonText: '取消', type: status === 'approved' ? 'success' : 'warning' }
+    )
+  } catch { return }
+
+  reviewing.value = true
+  try {
+    const user = JSON.parse(localStorage.getItem('user') || '{}')
+    const { data: reviewRes } = await axiosAuth.put(`/applications/${app.id}/review`, {
+      status,
+      score_approved: scoreApproved,
+      review_remark: reviewRemark.value,
+      reviewer_id: user.id,
+    })
+    if (reviewRes.warnings && reviewRes.warnings.length) {
+      ElMessage.warning({ message: reviewRes.warnings.join('\n'), duration: 6000, showClose: true })
+    } else {
+      ElMessage.success(status === 'approved' ? '已通过' : '已驳回')
+    }
+    detailVisible.value = false
+    await fetchAll()
+  } catch (e) {
+    ElMessage.error('操作失败：' + (e.response?.data?.message || e.message))
+  } finally {
+    reviewing.value = false
+  }
+}
+
+async function doBatchReview(status) {
+  const ids = [...selectedIds.value]
+  if (!ids.length) return
+  let remark = ''
+  if (status === 'rejected') {
+    try {
+      const { value } = await ElMessageBox.prompt('请填写驳回原因', '批量驳回', {
+        confirmButtonText: '确认驳回', cancelButtonText: '取消',
+        inputPlaceholder: '驳回原因（可选）',
+      })
+      remark = value || ''
+    } catch { return }
+  } else {
+    try {
+      await ElMessageBox.confirm(`确认批量通过选中的 ${ids.length} 条申请？`, '批量通过', {
+        confirmButtonText: '确认', cancelButtonText: '取消', type: 'success'
+      })
+    } catch { return }
+  }
+  batchReviewing.value = true
+  try {
+    const user = JSON.parse(localStorage.getItem('user') || '{}')
+    const { data } = await axiosAuth.post('/applications/batch-review', {
+      ids,
+      action: status,
+      comment: remark,
+    })
+    ElMessage.success(`已${status === 'approved' ? '通过' : '驳回'} ${data.data?.count ?? ids.length} 条申请`)
+    await fetchAll()
+  } catch (e) {
+    ElMessage.error('批量操作失败：' + (e.response?.data?.message || e.message))
+  } finally {
+    batchReviewing.value = false
+  }
+}
+
+function toggleSelectAll(checked) {
+  if (checked) {
+    selectedIds.value = new Set(pendingList.value.map(a => a.id))
+  } else {
+    selectedIds.value = new Set()
+  }
+}
+
+function toggleSelectOne(id) {
+  const s = new Set(selectedIds.value)
+  if (s.has(id)) s.delete(id)
+  else s.add(id)
+  selectedIds.value = s
+}
+
+async function exportRanking(type) {
+  const flag = type === 'ranking' ? exportingRanking : exportingAcademic
+  flag.value = true
+  try {
+    const className = rankingClass.value || '全部班级'
+    const url = `/export/${type}/${activeSemesterId.value}${rankingClass.value ? '?class=' + encodeURIComponent(rankingClass.value) : ''}`
+    const res = await axiosAuth.get(url, { responseType: 'blob' })
+    const blobUrl = URL.createObjectURL(res.data)
+    const a = document.createElement('a')
+    a.href = blobUrl
+    a.download = `${className}${type === 'ranking' ? '综合测评排名' : '学习成绩排名'}.xlsx`
+    a.click()
+    URL.revokeObjectURL(blobUrl)
+    ElMessage.success('下载成功')
+  } catch (e) {
+    ElMessage.error('导出失败：' + (e.response?.data?.message || e.message))
+  } finally {
+    flag.value = false
+  }
+}
+
+// 公告管理
+const annVisible = ref(false)
+const annForm = ref({ title: '', content: '', priority: 'normal', expires_at: '' })
+const annPosting = ref(false)
+
+async function postAnnouncement() {
+  if (!annForm.value.title.trim() || !annForm.value.content.trim()) {
+    ElMessage.warning('标题和内容不能为空'); return
+  }
+  annPosting.value = true
+  try {
+    await axiosAuth.post('/announcements', {
+      title: annForm.value.title.trim(),
+      content: annForm.value.content.trim(),
+      priority: annForm.value.priority,
+      expires_at: annForm.value.expires_at || null,
+    })
+    ElMessage.success('公告已发布')
+    annVisible.value = false
+    annForm.value = { title: '', content: '', priority: 'normal', expires_at: '' }
+  } catch (e) {
+    ElMessage.error('发布失败：' + (e.response?.data?.message || e.message))
+  } finally {
+    annPosting.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="audit-wrap">
+    <!-- 页头 -->
+    <div class="audit-head">
+      <div>
+        <div class="audit-title">审核管理</div>
+        <div class="audit-sub">待审核 {{ pendingList.length }} 条 · 已审批 {{ reviewedList.length }} 条</div>
+      </div>
+      <div class="head-actions">
+        <select v-model="rankingClass" class="class-select">
+          <option value="">全部班级</option>
+          <option v-for="c in classList" :key="c" :value="c">{{ c }}</option>
+        </select>
+        <button class="export-btn" :disabled="exportingRanking" @click="exportRanking('ranking')">
+          {{ exportingRanking ? '导出中…' : '导出综测排名' }}
+        </button>
+        <button class="export-btn" :disabled="exportingAcademic" @click="exportRanking('academic')">
+          {{ exportingAcademic ? '导出中…' : '导出学习成绩排名' }}
+        </button>
+        <button class="export-btn" :class="{ done: exported }" @click="exportMaterials" :disabled="exporting">
+          {{ exporting ? '打包中…' : exported ? '✓ 已下载' : '导出佐证材料' }}
+        </button>
+        <button class="refresh-btn" @click="fetchAll" :disabled="loading">
+          {{ loading ? '刷新中…' : '刷新' }}
+        </button>
+        <button class="ann-post-btn" @click="annVisible = true">发布公告</button>
+      </div>
+    </div>
+    <div class="divider"></div>
+
+    <!-- Tab -->
+    <div class="tab-bar">
+      <button class="tab-btn" :class="{ active: activeTab === 'pending' }" @click="activeTab = 'pending'">待审核</button>
+      <button class="tab-btn" :class="{ active: activeTab === 'appealing' }" @click="activeTab = 'appealing'">申诉中 <span v-if="appealingList.length" class="tab-badge">{{ appealingList.length }}</span></button>
+      <button class="tab-btn" :class="{ active: activeTab === 'reviewed' }" @click="activeTab = 'reviewed'">已审批</button>
+    </div>
+
+    <!-- 待审核列表 -->
+    <template v-if="activeTab === 'pending'">
+      <div v-if="!loading && pendingList.length === 0" class="empty">暂无待审核申请</div>
+      <div v-else class="audit-list" v-loading="loading">
+        <!-- 全选栏 -->
+        <div class="batch-bar">
+          <label class="batch-check-label">
+            <input type="checkbox"
+              :checked="pendingList.length > 0 && selectedIds.size === pendingList.length"
+              :indeterminate="selectedIds.size > 0 && selectedIds.size < pendingList.length"
+              @change="e => toggleSelectAll(e.target.checked)"
+              class="row-checkbox"
+            />
+            全选
+          </label>
+          <template v-if="selectedIds.size > 0">
+            <span class="batch-count">已选 {{ selectedIds.size }} 条</span>
+            <button class="batch-btn approve" :disabled="batchReviewing" @click="doBatchReview('approved')">批量通过</button>
+            <button class="batch-btn reject" :disabled="batchReviewing" @click="doBatchReview('rejected')">批量驳回</button>
+          </template>
+        </div>
+        <div v-for="app in pendingList" :key="app.id" class="audit-row" @click="openDetail(app)">
+          <input type="checkbox" class="row-checkbox" :checked="selectedIds.has(app.id)" @click.stop @change="toggleSelectOne(app.id)" />
+          <div class="row-left">
+            <span class="row-name">{{ app.metric_name }}</span>
+            <span class="row-meta">{{ app.student_name }} · {{ app.student_id }}</span>
+          </div>
+          <div class="row-right">
+            <span class="row-score">申报 {{ app.score_claimed }} 分</span>
+            <span class="row-time">{{ new Date(app.created_at).toLocaleDateString('zh-CN') }}</span>
+            <span class="row-arrow">→</span>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- 申诉中列表 -->
+    <template v-if="activeTab === 'appealing'">
+      <div v-if="!loading && appealingList.length === 0" class="empty">暂无申诉中申请</div>
+      <div v-else class="audit-list" v-loading="loading">
+        <div v-for="app in appealingList" :key="app.id" class="audit-row" @click="openDetail(app)">
+          <div class="row-left">
+            <span class="row-name">{{ app.metric_name }}</span>
+            <span class="row-meta">{{ app.student_name }} · {{ app.student_id }}</span>
+          </div>
+          <div class="row-right">
+            <span class="status-tag appealing">申诉中</span>
+            <span class="row-score">{{ app.score_claimed }} 分</span>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- 已审批列表 -->
+    <template v-if="activeTab === 'reviewed'">
+      <div v-if="!loading && reviewedList.length === 0" class="empty">暂无已审批记录</div>
+      <div v-else class="audit-list" v-loading="loading">
+        <div v-for="app in reviewedList" :key="app.id" class="audit-row" @click="openDetail(app)">
+          <div class="row-left">
+            <span class="row-name">{{ app.metric_name }}</span>
+            <span class="row-meta">{{ app.student_name }} · {{ app.student_id }}</span>
+          </div>
+          <div class="row-right">
+            <span class="status-tag" :class="app.status === 'approved' ? 'approved' : 'rejected'">
+              {{ app.status === 'approved' ? '已通过' : '已驳回' }}
+            </span>
+            <span class="row-score">{{ app.status === 'approved' ? app.score_approved + ' 分' : '—' }}</span>
+            <span class="row-time">{{ formatTime(app.reviewed_at) }}</span>
+            <span class="row-arrow">→</span>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- 详情侧栏 -->
+    <div v-if="detailVisible" class="detail-mask" @click.self="detailVisible = false">
+      <div class="detail-panel">
+        <div class="detail-head">
+          <span class="detail-title">申请详情</span>
+          <button class="close-btn" @click="detailVisible = false">×</button>
+        </div>
+        <div class="detail-divider"></div>
+
+        <template v-if="current">
+          <div class="info-grid">
+            <div class="info-item">
+              <span class="info-label">学号</span>
+              <span class="info-val">{{ current.student_id }}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">姓名</span>
+              <span class="info-val">{{ current.student_name }}</span>
+            </div>
+            <div class="info-item full">
+              <span class="info-label">加分项</span>
+              <span class="info-val">{{ current.metric_name }}</span>
+            </div>
+            <div class="info-item">
+              <span class="info-label">申报分值</span>
+              <span class="info-val score-val">{{ current.score_claimed }} 分</span>
+            </div>
+            <div class="info-item full" v-if="parseExtraData(current.extra_data)?.metric_name">
+              <span class="info-label">申报奖项</span>
+              <span class="info-val">{{ parseExtraData(current.extra_data).metric_name }}</span>
+            </div>
+            <div class="info-item" v-if="parseExtraData(current.extra_data)?.count > 1">
+              <span class="info-label">申报次数</span>
+              <span class="info-val">{{ parseExtraData(current.extra_data).count }} 次</span>
+            </div>
+            <div class="info-item" v-if="parseExtraData(current.extra_data)?.course_avg">
+              <span class="info-label">课程均分</span>
+              <span class="info-val">{{ parseExtraData(current.extra_data).course_avg }} 分</span>
+            </div>
+            <div class="info-item" v-if="current.status !== 'pending'">
+              <span class="info-label">批准分值</span>
+              <span class="info-val score-val" :style="current.status==='approved'?'color:#2E7D52':'color:#C8392B'">
+                {{ current.status === 'approved' ? current.score_approved + ' 分' : '已驳回' }}
+              </span>
+            </div>
+            <div class="info-item full" v-if="current.reviewer_name || current.reviewed_at">
+              <span class="info-label">审批信息</span>
+              <span class="info-val">{{ current.reviewer_name || '审核员' }} · {{ formatTime(current.reviewed_at) }}</span>
+            </div>
+            <div class="info-item full" v-if="current.remark">
+              <span class="info-label">学生备注</span>
+              <span class="info-val">{{ current.remark }}</span>
+            </div>
+          </div>
+
+          <!-- 附件 -->
+          <div class="attach-section" v-if="parseUrls(current.attachment_urls).length">
+            <div class="attach-label">证明材料</div>
+            <div class="attach-list">
+              <div
+                v-for="(url, i) in parseUrls(current.attachment_urls)"
+                :key="i"
+                class="attach-item"
+                @click="openImage(url)"
+              >
+                <img :src="url.startsWith('http') ? url : (import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace('/api', '') + url" class="attach-thumb" />
+                <span class="attach-idx">附件 {{ i + 1 }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 审批分数 & tiered 等级修改 -->
+          <div class="remark-section">
+            <div class="remark-label">批准分值</div>
+            <div class="score-input-row">
+              <input
+                type="number"
+                v-model.number="approvedScore"
+                class="score-input"
+                min="0"
+                step="0.5"
+              />
+              <span class="score-unit">分</span>
+              <button class="score-reset" @click="approvedScore = current.score_claimed">重置</button>
+            </div>
+          </div>
+          <!-- 审核意见 -->
+          <div class="remark-section">
+            <div class="remark-label">审核意见</div>
+            <textarea v-model="reviewRemark" class="remark-input" rows="3" placeholder="可填写审核意见或驳回原因…"></textarea>
+          </div>
+
+          <div class="action-row">
+            <button class="action-btn approve" :disabled="reviewing" @click="doReview('approved')">
+              {{ reviewing ? '…' : '通过' }}
+            </button>
+            <button class="action-btn reject" :disabled="reviewing" @click="doReview('rejected')">
+              {{ reviewing ? '…' : '驳回' }}
+            </button>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- 图片预览 -->
+    <div v-if="imageVisible" class="img-mask" @click="imageVisible = false">
+      <img :src="currentImage" class="img-preview" alt="附件预览" />
+      <div class="img-hint">点击任意处关闭</div>
+    </div>
+
+    <!-- 发布公告对话框 -->
+    <div v-if="annVisible" class="tl-mask" @click.self="annVisible = false">
+      <div class="tl-panel" style="max-width:440px">
+        <div class="tl-head">
+          <span class="tl-title">发布公告</span>
+          <button class="tl-close" @click="annVisible = false">×</button>
+        </div>
+        <div style="padding:20px 24px 24px;display:flex;flex-direction:column;gap:14px">
+          <div>
+            <div class="ann-field-label">标题</div>
+            <input v-model="annForm.title" class="ann-input" placeholder="公告标题" maxlength="100" />
+          </div>
+          <div>
+            <div class="ann-field-label">内容</div>
+            <textarea v-model="annForm.content" class="ann-input" placeholder="公告内容…" rows="3" style="resize:vertical" />
+          </div>
+          <div style="display:flex;gap:16px">
+            <div style="flex:1">
+              <div class="ann-field-label">优先级</div>
+              <select v-model="annForm.priority" class="ann-input">
+                <option value="normal">普通</option>
+                <option value="urgent">紧急</option>
+              </select>
+            </div>
+            <div style="flex:1">
+              <div class="ann-field-label">过期时间（可选）</div>
+              <input v-model="annForm.expires_at" type="datetime-local" class="ann-input" />
+            </div>
+          </div>
+          <button class="ann-submit-btn" :disabled="annPosting" @click="postAnnouncement">
+            {{ annPosting ? '发布中…' : '发布' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700&display=swap');
+* { box-sizing: border-box; }
+
+.audit-wrap { padding: 40px 48px; }
+.audit-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 20px; }
+.audit-title {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 22px; font-weight: 700; color: var(--text);
+}
+.audit-sub { font-size: 12px; color: var(--text-faint); margin-top: 4px; letter-spacing: 1px; }
+.head-actions { display: flex; align-items: center; gap: 10px; }
+.export-btn {
+  background: var(--text); color: var(--bg);
+  border: none; padding: 6px 16px;
+  font-size: 12px; cursor: pointer; letter-spacing: 1px;
+  transition: all 0.15s; font-family: inherit;
+}
+.export-btn:hover:not(:disabled) { background: var(--green); }
+.export-btn.done { background: var(--green); opacity: 0.75; }
+.export-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.refresh-btn {
+  background: none; border: 1px solid var(--border); padding: 6px 16px;
+  font-size: 12px; color: var(--text-sub); cursor: pointer; letter-spacing: 1px;
+  transition: border-color 0.15s, color 0.15s;
+}
+.refresh-btn:hover { border-color: var(--text); color: var(--text); }
+.divider { height: 1px; background: var(--border); margin-bottom: 0; }
+.tab-bar { display: flex; gap: 0; margin-bottom: 24px; border-bottom: 1px solid var(--border); }
+.tab-btn { background: none; border: none; padding: 12px 24px; font-size: 13px; color: var(--text-muted); cursor: pointer; letter-spacing: 1px; font-family: inherit; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: all 0.15s; }
+.tab-btn.active { color: var(--text); border-bottom-color: var(--accent); }
+.tab-btn:hover:not(.active) { color: var(--text-sub); }
+.status-tag { font-size: 11px; padding: 2px 8px; letter-spacing: 0.5px; }
+.status-tag.approved { color: var(--green); border: 1px solid rgba(46,125,82,0.3); }
+.status-tag.rejected { color: var(--accent); border: 1px solid rgba(200,57,43,0.3); }
+.status-tag.appealing { color: #F59E0B; border: 1px solid rgba(245,158,11,0.4); }
+.tab-badge { display: inline-block; background: #F59E0B; color: #fff; font-size: 10px; padding: 0 5px; border-radius: 8px; margin-left: 4px; vertical-align: middle; line-height: 16px; }
+.empty { padding: 80px 0; text-align: center; font-size: 14px; color: var(--text-faint); }
+
+/* 列表 */
+.audit-list { display: flex; flex-direction: column; }
+.audit-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 16px; border-bottom: 1px solid var(--border-light);
+  cursor: pointer; transition: background 0.12s;
+}
+.audit-row:hover { background: var(--bg-hover); }
+.row-left { display: flex; flex-direction: column; gap: 4px; }
+.row-name { font-size: 15px; color: var(--text); font-weight: 500; }
+.row-meta { font-size: 12px; color: var(--text-muted); }
+.row-right { display: flex; align-items: center; gap: 20px; }
+.row-score { font-size: 13px; color: var(--text-sub); }
+.row-time { font-size: 12px; color: var(--text-faint); }
+.row-arrow { font-size: 16px; color: var(--border); }
+
+/* 侧栏 */
+.detail-mask {
+  position: fixed; inset: 0; background: rgba(26,26,26,0.4);
+  z-index: 500; display: flex; justify-content: flex-end;
+  backdrop-filter: blur(2px);
+}
+.detail-panel {
+  width: 440px; height: 100vh; background: var(--bg);
+  overflow-y: auto; padding: 40px 36px;
+  animation: slideIn 0.22s ease;
+}
+@keyframes slideIn { from { transform: translateX(40px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+.detail-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.detail-title { font-family: 'Noto Serif SC', serif; font-size: 18px; font-weight: 700; color: var(--text); }
+.close-btn {
+  background: none; border: none; font-size: 22px; color: var(--text-faint);
+  cursor: pointer; transition: color 0.15s; line-height: 1;
+}
+.close-btn:hover { color: var(--text); }
+.detail-divider { height: 1px; background: var(--border); margin-bottom: 28px; }
+.info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; margin-bottom: 28px; }
+.info-item { display: flex; flex-direction: column; gap: 4px; }
+.info-item.full { grid-column: 1 / -1; }
+.info-label { font-size: 11px; letter-spacing: 2px; color: var(--text-muted); text-transform: uppercase; }
+.info-val { font-size: 14px; color: var(--text); }
+.score-val { font-family: 'Noto Serif SC', serif; font-size: 20px; font-weight: 700; }
+
+/* 附件 */
+.attach-section { margin-bottom: 28px; }
+.attach-label { font-size: 11px; letter-spacing: 2px; color: var(--text-muted); text-transform: uppercase; margin-bottom: 12px; }
+.attach-empty { font-size: 13px; color: var(--text-faint); }
+.attach-list { display: flex; gap: 12px; flex-wrap: wrap; }
+.attach-item { display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; }
+.attach-thumb { width: 80px; height: 80px; object-fit: cover;
+  border: 1px solid var(--border); transition: border-color 0.15s;
+}
+.attach-thumb:hover { border-color: var(--text); }
+.attach-idx { font-size: 11px; color: var(--text-faint); }
+
+/* 审核意见 */
+.remark-section { margin-bottom: 28px; }
+.remark-label { font-size: 11px; letter-spacing: 2px; color: var(--text-muted); text-transform: uppercase; margin-bottom: 8px; }
+.remark-input {
+  width: 100%; border: none; border-bottom: 1px solid var(--border);
+  background: transparent; padding: 10px 0; font-size: 14px;
+  color: var(--text); outline: none; resize: none; font-family: inherit;
+  transition: border-color 0.15s;
+}
+.remark-input:focus { border-bottom-color: var(--text); }
+.remark-input::placeholder { color: var(--text-faint); }
+
+/* 操作按钮 */
+.score-input-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.score-input {
+  width: 100px; padding: 6px 10px; border: 1px solid var(--border);
+  font-size: 16px; font-family: 'Noto Serif SC', serif; color: var(--text);
+  outline: none; background: var(--bg);
+}
+.score-input:focus { border-color: var(--text); }
+.score-unit { font-size: 13px; color: var(--text-muted); }
+.score-reset {
+  background: none; border: 1px solid var(--border); padding: 4px 10px;
+  font-size: 11px; color: var(--text-muted); cursor: pointer; letter-spacing: 0.5px;
+  transition: all 0.15s;
+}
+.score-reset:hover { border-color: var(--accent); color: var(--accent); }
+.action-row { display: flex; gap: 12px; }
+.action-btn {
+  flex: 1; padding: 13px 0; border: none;
+  font-size: 13px; letter-spacing: 3px; cursor: pointer;
+  transition: all 0.15s;
+  font-family: inherit;
+}
+.action-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.action-btn.approve { background: var(--text); color: var(--bg); }
+.action-btn.approve:hover:not(:disabled) { background: var(--green); color: #fff; }
+.action-btn.reject { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+.action-btn.reject:hover:not(:disabled) { background: var(--accent); color: #fff; }
+
+.score-input-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.score-input {
+  width: 100px; padding: 6px 10px; border: 1px solid var(--border);
+  font-size: 16px; font-family: 'Noto Serif SC', serif; color: var(--text);
+  outline: none; background: var(--bg);
+}
+.score-input:focus { border-color: var(--text); }
+.score-unit { font-size: 13px; color: var(--text-muted); }
+.score-reset {
+  background: none; border: 1px solid var(--border); padding: 4px 10px;
+  font-size: 11px; color: var(--text-muted); cursor: pointer; letter-spacing: 0.5px;
+  transition: all 0.15s;
+}
+.score-reset:hover { border-color: var(--accent); color: var(--accent); }
+.level-edit-row { display: flex; gap: 8px; margin-top: 6px; }
+.level-select {
+  flex: 1; padding: 6px 8px; border: 1px solid var(--border);
+  font-size: 13px; color: var(--text); background: var(--bg);
+  outline: none; cursor: pointer;
+}
+.level-select:focus { border-color: var(--text); }
+.level-hint { font-size: 11px; color: var(--text-faint); margin-top: 4px; }
+
+/* 图片预览 */
+.img-mask {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.85);
+  z-index: 1000; display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  cursor: pointer;
+}
+.img-preview { max-width: 90vw; max-height: 82vh; object-fit: contain; }
+.img-hint { margin-top: 16px; font-size: 12px; color: rgba(255,255,255,0.4); letter-spacing: 1px; }
+
+/* 批量操作 */
+.batch-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border-light); background: var(--bg-sub); }
+.batch-check-label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-sub); cursor: pointer; }
+.row-checkbox { width: 14px; height: 14px; cursor: pointer; accent-color: var(--accent); flex-shrink: 0; }
+.batch-count { font-size: 12px; color: var(--text-muted); margin-left: 4px; }
+.batch-btn { padding: 5px 14px; font-size: 12px; cursor: pointer; letter-spacing: 1px; font-family: inherit; border: none; transition: opacity 0.15s; }
+.batch-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.batch-btn.approve { background: var(--green); color: #fff; }
+.batch-btn.approve:hover:not(:disabled) { opacity: 0.85; }
+.batch-btn.reject { background: var(--accent); color: #fff; }
+.batch-btn.reject:hover:not(:disabled) { opacity: 0.85; }
+
+/* 导出排名 */
+.class-select { padding: 5px 10px; border: 1px solid var(--border); font-size: 12px; color: var(--text); background: var(--bg); outline: none; width: 130px; font-family: inherit; cursor: pointer; }
+.class-select:focus { border-color: var(--text); }
+
+.ann-post-btn {
+  background: #F59E0B; color: #fff; border: none;
+  font-size: 12px; padding: 6px 14px; cursor: pointer;
+  letter-spacing: 1px; font-family: inherit; transition: background 0.15s;
+}
+.ann-post-btn:hover { background: #d97706; }
+.ann-field-label { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; letter-spacing: 0.5px; }
+.ann-input {
+  width: 100%; border: 1px solid var(--border); background: var(--bg);
+  color: var(--text); font-family: inherit; font-size: 13px;
+  padding: 7px 10px; outline: none; transition: border-color 0.15s;
+}
+.ann-input:focus { border-color: #F59E0B; }
+.ann-submit-btn {
+  background: #F59E0B; color: #fff; border: none;
+  font-size: 13px; padding: 9px 0; cursor: pointer;
+  font-family: inherit; letter-spacing: 1px; transition: background 0.15s;
+}
+.ann-submit-btn:hover:not(:disabled) { background: #d97706; }
+.ann-submit-btn:disabled { opacity: 0.4; cursor: not-allowed; }</style>

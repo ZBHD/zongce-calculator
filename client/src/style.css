@@ -1,0 +1,70 @@
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  --bg: #FAFAF8;
+  --bg-sub: #F5F5F2;
+  --bg-hover: #F0F0EC;
+  --text: #1A1A1A;
+  --text-sub: #555;
+  --text-muted: #999;
+  --text-faint: #BEBEBB;
+  --border: #E8E8E4;
+  --border-light: #F0F0EC;
+  --accent: #C8392B;
+  --green: #2E7D52;
+  --sidebar-bg: #1A1A1A;
+  --sidebar-text: rgba(250,250,248,0.45);
+  --sidebar-text-active: #FAFAF8;
+  --sidebar-border: rgba(255,255,255,0.07);
+}
+
+.dark {
+  --bg: #141414;
+  --bg-sub: #1E1E1E;
+  --bg-hover: #272727;
+  --text: #EBEBEB;
+  --text-sub: #AAAAAA;
+  --text-muted: #777;
+  --text-faint: #555;
+  --border: #2A2A2A;
+  --border-light: #222;
+  --accent: #E05A4A;
+  --green: #4CAF7D;
+  --sidebar-bg: #0D0D0D;
+  --sidebar-text: rgba(235,235,235,0.4);
+  --sidebar-text-active: #EBEBEB;
+  --sidebar-border: rgba(255,255,255,0.05);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background 0.2s, color 0.2s;
+}
+
+#app {
+  min-height: 100vh;
+}
+
+/* Element Plus 组件微调 */
+.el-message {
+  border-radius: 0 !important;
+  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif !important;
+}
+
+.el-message-box {
+  border-radius: 0 !important;
+}
+
+.el-loading-spinner .path {
+  stroke: #C8392B !important;
+}

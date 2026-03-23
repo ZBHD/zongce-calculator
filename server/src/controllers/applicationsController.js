@@ -1,0 +1,286 @@
+const pool = require('../config/db');
+
+// GET /api/applications?user_id=&semester_id=&status=
+async function list(req, res) {
+  try {
+    const { user_id, semester_id, status } = req.query;
+    const isAdmin = ['admin', 'class_committee'].includes(req.user.role);
+    const conditions = [];
+    const values = [];
+    // 学生只能查自己的申请
+    if (!isAdmin) {
+      conditions.push('a.user_id = ?'); values.push(req.user.id);
+    } else if (user_id) {
+      conditions.push('a.user_id = ?'); values.push(user_id);
+    }
+    if (semester_id) { conditions.push('a.semester_id = ?'); values.push(semester_id); }
+    if (status) { conditions.push('a.status = ?'); values.push(status); }
+    const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+    const [rows] = await pool.query(
+      `SELECT a.*, u.name AS student_name, u.student_id, m.name AS metric_name
+       FROM applications a
+       JOIN users u ON a.user_id = u.id
+       JOIN metrics m ON a.metric_id = m.id
+       ${where} ORDER BY a.created_at DESC`,
+      values
+    );
+    res.json({ success: true, data: rows });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// GET /api/applications/:id
+async function get(req, res) {
+  try {
+    const [rows] = await pool.query(
+      `SELECT a.*, u.name AS student_name, u.student_id, m.name AS metric_name
+       FROM applications a
+       JOIN users u ON a.user_id = u.id
+       JOIN metrics m ON a.metric_id = m.id
+       WHERE a.id = ?`,
+      [req.params.id]
+    );
+    if (!rows.length) return res.status(404).json({ success: false, message: '记录不存在' });
+    res.json({ success: true, data: rows[0] });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// POST /api/applications - 学生提交申请
+async function create(req, res) {
+  try {
+    const { semester_id, metric_id, score_claimed, remark, attachment_urls, extra_data } = req.body;
+    const user_id = req.user.id;
+    if (!semester_id || !metric_id || score_claimed === undefined) {
+      return res.status(400).json({ success: false, message: '缺少必填字段' });
+    }
+    const [dup] = await pool.query(
+      `SELECT id, status FROM applications WHERE user_id=? AND semester_id=? AND metric_id=? AND status IN ('pending','approved')`,
+      [user_id, semester_id, metric_id]
+    );
+    if (dup.length) {
+      const s = dup[0].status === 'pending' ? '待审核' : '已通过';
+      return res.status(400).json({ success: false, message: `该项目已提交（${s}），如需修改请先撤回原申请` });
+    }
+    const [result] = await pool.query(
+      'INSERT INTO applications (user_id, semester_id, metric_id, score_claimed, remark, attachment_urls, extra_data) VALUES (?,?,?,?,?,?,?)',
+      [user_id, semester_id, metric_id, score_claimed, remark,
+       attachment_urls ? JSON.stringify(attachment_urls) : null,
+       extra_data ? JSON.stringify(extra_data) : null]
+    );
+    const newId = result.insertId;
+    await pool.query(
+      'INSERT INTO application_logs (application_id, status, comment, operator_id) VALUES (?, ?, ?, ?)',
+      [newId, 'pending', '学生提交申请', req.user ? req.user.id : null]
+    );
+    res.status(201).json({ success: true, data: { id: newId } });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// 各二级分类上限（key 必须与 metric_categories.name 完全一致）
+const CAT_CAPS = {
+  // 学习成绩
+  '学科竞赛（团体）': 8, '学科竞赛（个人）': 10, '职业资格证书': 6,
+  '创新创业项目': 8, '社会实践': 8,
+  '论文发表': 10, '专利与科研': 10, '语言与计算机证书': 6,
+  // 思想道德素质
+  '政治学习与活动': 10, '文明宿舍': 6,
+  '学生干部': 10, '政治类竞赛': 8, '公益志愿': 5,
+  // 体美劳素质
+  '体育竞赛': 10, '文艺竞赛': 10, '志愿劳动': 5,
+};
+
+// 跨分类合并上限组：组内所有分类的总分不超过 cap
+const CAP_GROUPS = [
+  { cats: ['学科竞赛（团体）', '创新创业项目'], cap: 8, label: '团体竞赛与创新项目' },
+];
+
+// 一级大类上限
+const L1_CAPS = { '学习成绩': 60, '思想道德素质': 25, '体美劳素质': 15 };
+
+// PUT /api/applications/:id/review - 班委审核
+async function review(req, res) {
+  try {
+    const { status, score_approved: rawScore, review_remark } = req.body;
+    const reviewer_id = req.user.id;
+    if (!['approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ success: false, message: 'status 必须为 approved 或 rejected' });
+    }
+
+    // 若未传 score_approved，回退到 score_claimed
+    const [appBase] = await pool.query('SELECT score_claimed FROM applications WHERE id=?', [req.params.id]);
+    if (!appBase.length) return res.status(404).json({ success: false, message: '记录不存在' });
+    let finalScore = (rawScore !== undefined && rawScore !== null) ? rawScore : appBase[0].score_claimed;
+    const warnings = [];
+
+    if (status === 'approved' && rawScore > 0) {
+      // 获取本条申请的指标分类信息
+      const [appRows] = await pool.query(
+        `SELECT a.user_id, a.semester_id, mc2.name AS cat2_name, mc1.name AS cat1_name
+         FROM applications a
+         JOIN metrics m ON a.metric_id = m.id
+         JOIN metric_categories mc2 ON m.category_id = mc2.id
+         JOIN metric_categories mc1 ON mc2.parent_id = mc1.id
+         WHERE a.id = ?`,
+        [req.params.id]
+      );
+      if (appRows.length) {
+        const { user_id, semester_id, cat2_name, cat1_name } = appRows[0];
+
+        // 查该用户该学期同二级分类已通过的总分
+        const [sumRows] = await pool.query(
+          `SELECT COALESCE(SUM(a.score_approved), 0) AS total
+           FROM applications a
+           JOIN metrics m ON a.metric_id = m.id
+           JOIN metric_categories mc2 ON m.category_id = mc2.id
+           WHERE a.user_id = ? AND a.semester_id = ? AND a.status = 'approved'
+             AND mc2.name = ? AND a.id != ?`,
+          [user_id, semester_id, cat2_name, req.params.id]
+        );
+        const cat2Used = parseFloat(sumRows[0].total) || 0;
+        const cat2Cap = CAT_CAPS[cat2_name];
+        if (cat2Cap !== undefined) {
+          const cat2Remain = Math.max(0, cat2Cap - cat2Used);
+          if (finalScore > cat2Remain) {
+            warnings.push(`「${cat2_name}」已累计 ${cat2Used} 分，上限 ${cat2Cap} 分，本次最多可加 ${cat2Remain} 分，已自动裁剪`);
+            finalScore = cat2Remain;
+          }
+        }
+
+        // 跨分类合并上限组检测
+        const group = CAP_GROUPS.find(g => g.cats.includes(cat2_name));
+        if (group) {
+          const placeholders = group.cats.map(() => '?').join(',');
+          const [grpRows] = await pool.query(
+            `SELECT COALESCE(SUM(a.score_approved), 0) AS total
+             FROM applications a
+             JOIN metrics m ON a.metric_id = m.id
+             JOIN metric_categories mc2 ON m.category_id = mc2.id
+             WHERE a.user_id = ? AND a.semester_id = ? AND a.status = 'approved'
+               AND mc2.name IN (${placeholders}) AND a.id != ?`,
+            [user_id, semester_id, ...group.cats, req.params.id]
+          );
+          const grpUsed = parseFloat(grpRows[0].total) || 0;
+          const grpRemain = Math.max(0, group.cap - grpUsed);
+          if (finalScore > grpRemain) {
+            warnings.push(`「${group.label}」已累计 ${grpUsed} 分，合并上限 ${group.cap} 分，本次最多可加 ${grpRemain} 分，已自动裁剪`);
+            finalScore = grpRemain;
+          }
+        }
+
+        // 查一级大类已通过总分
+        const [l1Rows] = await pool.query(
+          `SELECT COALESCE(SUM(a.score_approved), 0) AS total
+           FROM applications a
+           JOIN metrics m ON a.metric_id = m.id
+           JOIN metric_categories mc2 ON m.category_id = mc2.id
+           JOIN metric_categories mc1 ON mc2.parent_id = mc1.id
+           WHERE a.user_id = ? AND a.semester_id = ? AND a.status = 'approved'
+             AND mc1.name = ? AND a.id != ?`,
+          [user_id, semester_id, cat1_name, req.params.id]
+        );
+        const l1Used = parseFloat(l1Rows[0].total) || 0;
+        const l1Cap = L1_CAPS[cat1_name];
+        if (l1Cap !== undefined) {
+          const l1Remain = Math.max(0, l1Cap - l1Used);
+          if (finalScore > l1Remain) {
+            warnings.push(`「${cat1_name}」已累计 ${l1Used} 分，大类上限 ${l1Cap} 分，本次最多可加 ${l1Remain} 分，已自动裁剪`);
+            finalScore = l1Remain;
+          }
+        }
+      }
+    }
+
+    await pool.query(
+      'UPDATE applications SET status=?, score_approved=?, review_remark=?, reviewer_id=?, reviewed_at=NOW() WHERE id=?',
+      [status, finalScore, review_remark, reviewer_id, req.params.id]
+    );
+    await pool.query(
+      'INSERT INTO application_logs (application_id, status, comment, operator_id) VALUES (?, ?, ?, ?)',
+      [req.params.id, status, review_remark || null, reviewer_id]
+    );
+    res.json({ success: true, score_approved: finalScore, warnings });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// DELETE /api/applications/:id - 学生撤回（仅 pending 状态）
+async function remove(req, res) {
+  try {
+    const [rows] = await pool.query('SELECT status, user_id FROM applications WHERE id=?', [req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, message: '记录不存在' });
+    // 校验归属：只能撤回自己的申请（管理员可跳过）
+    if (req.user.role === 'student' && rows[0].user_id !== req.user.id) {
+      return res.status(403).json({ success: false, message: '权限不足' });
+    }
+    if (rows[0].status !== 'pending') return res.status(400).json({ success: false, message: '仅待审核的申请可撤回' });
+    await pool.query('DELETE FROM application_logs WHERE application_id=?', [req.params.id]);
+    await pool.query('DELETE FROM applications WHERE id=?', [req.params.id]);
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// POST /api/applications/batch-review - 批量审核
+async function batchReview(req, res) {
+  try {
+    const { ids, action, comment } = req.body;
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ success: false, message: 'ids 不能为空' });
+    }
+    if (!['approved', 'rejected'].includes(action)) {
+      return res.status(400).json({ success: false, message: 'action 必须为 approved 或 rejected' });
+    }
+    const reviewer_id = req.user.id;
+    let updated = 0;
+    for (const id of ids) {
+      const [rows] = await pool.query('SELECT status FROM applications WHERE id=?', [id]);
+      if (!rows.length || rows[0].status !== 'pending') continue;
+      await pool.query(
+        'UPDATE applications SET status=?, review_remark=?, reviewer_id=?, reviewed_at=NOW() WHERE id=?',
+        [action, comment || null, reviewer_id, id]
+      );
+      await pool.query(
+        'INSERT INTO application_logs (application_id, status, comment, operator_id) VALUES (?, ?, ?, ?)',
+        [id, action, comment || null, reviewer_id]
+      );
+      updated++;
+    }
+    res.json({ success: true, updated });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// GET /api/applications/:id/logs - 申请时间线
+async function getLogs(req, res) {
+  try {
+    // 行级权限：本人或 admin/class_committee
+    const [appRows] = await pool.query('SELECT user_id FROM applications WHERE id=?', [req.params.id]);
+    if (!appRows.length) return res.status(404).json({ success: false, message: '记录不存在' });
+    const isOwner = String(appRows[0].user_id) === String(req.user.id);
+    const isPrivileged = ['admin', 'class_committee'].includes(req.user.role);
+    if (!isOwner && !isPrivileged) {
+      return res.status(403).json({ success: false, message: '权限不足' });
+    }
+    const [rows] = await pool.query(
+      `SELECT l.*, u.name AS operator_name
+       FROM application_logs l
+       LEFT JOIN users u ON l.operator_id = u.id
+       WHERE l.application_id = ?
+       ORDER BY l.created_at ASC`,
+      [req.params.id]
+    );
+    res.json({ success: true, data: rows });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+module.exports = { list, get, create, review, remove, batchReview, getLogs };
