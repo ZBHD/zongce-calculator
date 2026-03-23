@@ -6,6 +6,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **与用户沟通时永远使用简体中文** — 无论讨论代码、需求还是其他任何话题，回复一律使用简体中文。
 
+- **每次修复 bug 并编辑文件后，必须主动将修复记录追加到 `D:\zongce-calculator\logs\buglog.md`**，但须等用户确认 bug 已修复后再写入，格式如下：
+  ```
+  ## v{大版本}.{小版本}.{补丁}
+  ## {北京时间 YYYY-MM-DD HH:MM:SS}
+
+  **文件**：{修改的文件路径}
+  **问题**：{bug 描述}
+  **解决**：{解决方法}
+
+  ---
+  ```
+  北京时间命令：`date -u '+%Y-%m-%d %H:%M:%S' | awk '{split($2,t,":"); h=(t[1]+8)%24; printf "%s %02d:%s:%s\n", $1, h, t[2], t[3]}'`
+
+- **版本号规则**：格式为 `v{大版本}.{小版本}.{补丁}`
+  - **补丁**：每次 bug 修复或小改动 +1，同一周内累计递增
+  - **小版本**：每周一 +1，补丁归零；从 0 起，到 9 后下一个周一进位（小版本归 0，大版本 +1）
+  - **大版本**：小版本由 9 升到 0 时 +1
+  - 判断是否周一：`date -u '+%u'` 返回 1 即为周一
+  - 项目起始版本：`v0.0.1`（2026-03-24 所在周为第 0 周）
+
+- **新增功能时**，理解功能内容后自动更新 `D:\zongce-calculator\README.md` 的功能介绍部分，在对应功能描述后标注版本号，格式如：`查看申请记录 *(v0.1.0)*`
+
 ## Project Overview
 
 **综测计算器 (Zongce Calculator)** is a web/mini-program application for automating the student comprehensive quality evaluation (综合测评, 综测) process at Chinese universities. The project targets the School of Information Engineering at Handan University (邯郸学院信息工程学院) as the initial pilot, with plans to expand to other universities.

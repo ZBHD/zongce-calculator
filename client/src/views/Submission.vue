@@ -22,7 +22,7 @@ const groupState = ref({})  // l2分类折叠状态
 const submittedApps = ref({})   // metric_id -> application_id 映射
 const submittedMetricIds = ref(new Set())  // 已提交的 metric_id 集合（pending）
 const approvedMetricIds = ref(new Set())   // 已审核通过的 metric_id 集合
-const SEMESTER_ID = 1
+const SEMESTER_ID = ref(null)
 
 // 倒计时
 const submitDeadline = ref(null)
@@ -54,9 +54,12 @@ onMounted(async () => {
   // 加载截止日期
   try {
     const { data: semData } = await axios.get(`${API}/semesters/active`, { headers: { Authorization: `Bearer ${token}` } })
-    if (semData.data?.submit_deadline) {
-      submitDeadline.value = semData.data.submit_deadline
-      countdownTimer = setInterval(() => { now.value = Date.now() }, 30000)
+    if (semData.data) {
+      SEMESTER_ID.value = semData.data.id
+      if (semData.data.submit_deadline) {
+        submitDeadline.value = semData.data.submit_deadline
+        countdownTimer = setInterval(() => { now.value = Date.now() }, 30000)
+      }
     }
   } catch {}
   try {
@@ -86,8 +89,8 @@ onMounted(async () => {
   try {
     const headers = { Authorization: `Bearer ${token}` }
     const [appsRes, draftRes] = await Promise.allSettled([
-      axios.get(`${API}/applications?user_id=${user.id}&semester_id=${SEMESTER_ID}`, { headers }),
-      axios.get(`${API}/drafts/${user.id}/${SEMESTER_ID}`, { headers }),
+      axios.get(`${API}/applications?user_id=${user.id}&semester_id=${SEMESTER_ID.value}`, { headers }),
+      axios.get(`${API}/drafts/${user.id}/${SEMESTER_ID.value}`, { headers }),
     ])
     // 解析已提交申请
     if (appsRes.status === 'fulfilled' && appsRes.value.data.success) {
@@ -243,7 +246,7 @@ function scheduleSaveDraft() {
   draftTimer = setTimeout(async () => {
     try {
       const headers = { Authorization: `Bearer ${token}` }
-      await axios.put(`${API}/drafts/${user.id}/${SEMESTER_ID}`,
+      await axios.put(`${API}/drafts/${user.id}/${SEMESTER_ID.value}`,
         { draft_data: { formState: formState.value, groupState: groupState.value } },
         { headers }
       )
@@ -269,7 +272,7 @@ async function revokeApp(metricId) {
 }
 
 async function handleSubmit() {
-  const semesterId = 1
+  const semesterId = SEMESTER_ID.value
   const selected = []
 
   for (const l1 of categories.value)
@@ -365,8 +368,8 @@ async function handleSubmit() {
     // 清除草稿，刷新已提交集合
     try {
       const headers = { Authorization: `Bearer ${token}` }
-      await axios.delete(`${API}/drafts/${user.id}/${SEMESTER_ID}`, { headers })
-      const appsRes = await axios.get(`${API}/applications?user_id=${user.id}&semester_id=${SEMESTER_ID}`, { headers })
+      await axios.delete(`${API}/drafts/${user.id}/${SEMESTER_ID.value}`, { headers })
+      const appsRes = await axios.get(`${API}/applications?user_id=${user.id}&semester_id=${SEMESTER_ID.value}`, { headers })
       if (appsRes.data.success) {
         const map = {}
         const ids = new Set()
