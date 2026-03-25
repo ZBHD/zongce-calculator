@@ -43,7 +43,7 @@ const routes = [
 ]
 
 const router = createRouter({
-  history: createWebHistory('/projects/zongce/'),
+  history: createWebHistory('/project/zongce/'),
   routes,
 })
 
