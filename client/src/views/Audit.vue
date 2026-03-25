@@ -274,19 +274,18 @@ async function postAnnouncement() {
           <option value="">全部班级</option>
           <option v-for="c in classList" :key="c" :value="c">{{ c }}</option>
         </select>
-        <button class="export-btn" :disabled="exportingRanking" @click="exportRanking('ranking')">
+        <button class="hact-btn hact-export" :disabled="exportingRanking" @click="exportRanking('ranking')">
           {{ exportingRanking ? '导出中…' : '导出综测排名' }}
         </button>
-        <button class="export-btn" :disabled="exportingAcademic" @click="exportRanking('academic')">
+        <button class="hact-btn hact-export" :disabled="exportingAcademic" @click="exportRanking('academic')">
           {{ exportingAcademic ? '导出中…' : '导出学习成绩排名' }}
         </button>
-        <button class="export-btn" :class="{ done: exported }" @click="exportMaterials" :disabled="exporting">
+        <button class="hact-btn hact-export" :class="{ done: exported }" @click="exportMaterials" :disabled="exporting">
           {{ exporting ? '打包中…' : exported ? '✓ 已下载' : '导出佐证材料' }}
         </button>
-        <button class="refresh-btn" @click="fetchAll" :disabled="loading">
+        <button class="hact-btn hact-refresh" @click="fetchAll" :disabled="loading">
           {{ loading ? '刷新中…' : '刷新' }}
         </button>
-        <button class="ann-post-btn" @click="annVisible = true">发布公告</button>
       </div>
     </div>
     <div class="divider"></div>
@@ -490,42 +489,6 @@ async function postAnnouncement() {
       <img :src="currentImage" class="img-preview" alt="附件预览" />
       <div class="img-hint">点击任意处关闭</div>
     </div>
-
-    <!-- 发布公告对话框 -->
-    <div v-if="annVisible" class="tl-mask" @click.self="annVisible = false">
-      <div class="tl-panel" style="max-width:440px">
-        <div class="tl-head">
-          <span class="tl-title">发布公告</span>
-          <button class="tl-close" @click="annVisible = false">×</button>
-        </div>
-        <div style="padding:20px 24px 24px;display:flex;flex-direction:column;gap:14px">
-          <div>
-            <div class="ann-field-label">标题</div>
-            <input v-model="annForm.title" class="ann-input" placeholder="公告标题" maxlength="100" />
-          </div>
-          <div>
-            <div class="ann-field-label">内容</div>
-            <textarea v-model="annForm.content" class="ann-input" placeholder="公告内容…" rows="3" style="resize:vertical" />
-          </div>
-          <div style="display:flex;gap:16px">
-            <div style="flex:1">
-              <div class="ann-field-label">优先级</div>
-              <select v-model="annForm.priority" class="ann-input">
-                <option value="normal">普通</option>
-                <option value="urgent">紧急</option>
-              </select>
-            </div>
-            <div style="flex:1">
-              <div class="ann-field-label">过期时间（可选）</div>
-              <input v-model="annForm.expires_at" type="datetime-local" class="ann-input" />
-            </div>
-          </div>
-          <button class="ann-submit-btn" :disabled="annPosting" @click="postAnnouncement">
-            {{ annPosting ? '发布中…' : '发布' }}
-          </button>
-        </div>
-      </div>
-    </div>
   </div>
 </template>
 
@@ -540,22 +503,33 @@ async function postAnnouncement() {
   font-size: 22px; font-weight: 700; color: var(--text);
 }
 .audit-sub { font-size: 12px; color: var(--text-faint); margin-top: 4px; letter-spacing: 1px; }
-.head-actions { display: flex; align-items: center; gap: 10px; }
-.export-btn {
-  background: var(--text); color: var(--bg);
-  border: none; padding: 6px 16px;
-  font-size: 12px; cursor: pointer; letter-spacing: 1px;
-  transition: all 0.15s; font-family: inherit;
+.head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hact-btn {
+  padding: 7px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  border-radius: 6px;
+  cursor: pointer;
+  letter-spacing: 0.3px;
+  transition: all 0.15s ease;
+  white-space: nowrap;
 }
-.export-btn:hover:not(:disabled) { background: var(--green); }
-.export-btn.done { background: var(--green); opacity: 0.75; }
-.export-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.refresh-btn {
-  background: none; border: 1px solid var(--border); padding: 6px 16px;
-  font-size: 12px; color: var(--text-sub); cursor: pointer; letter-spacing: 1px;
-  transition: border-color 0.15s, color 0.15s;
+.hact-export {
+  background: var(--text);
+  color: var(--bg);
+  border: none;
 }
-.refresh-btn:hover { border-color: var(--text); color: var(--text); }
+.hact-export:hover:not(:disabled) { opacity: 0.82; transform: translateY(-1px); box-shadow: 0 3px 10px rgba(0,0,0,0.15); }
+.hact-export.done { background: var(--green); }
+.hact-export:disabled { opacity: 0.45; cursor: not-allowed; transform: none; box-shadow: none; }
+.hact-refresh {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-sub);
+}
+.hact-refresh:hover:not(:disabled) { border-color: var(--text); color: var(--text); background: var(--bg-subtle, #F5F4F0); }
+.hact-refresh:disabled { opacity: 0.45; cursor: not-allowed; }
 .divider { height: 1px; background: var(--border); margin-bottom: 0; }
 .tab-bar { display: flex; gap: 0; margin-bottom: 24px; border-bottom: 1px solid var(--border); }
 .tab-btn { background: none; border: none; padding: 12px 24px; font-size: 13px; color: var(--text-muted); cursor: pointer; letter-spacing: 1px; font-family: inherit; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: all 0.15s; }

@@ -45,6 +45,59 @@ const motto = ref(MOTTOS[Math.floor(Math.random() * MOTTOS.length)])
 const announcements = ref([])
 const closedAnnouncements = ref(new Set())
 
+// ── 管理端公告管理 ──
+const annDialogVisible = ref(false)
+const annForm = ref({ title: '', content: '', priority: 'normal', starts_at: '', expires_at: '', target_role: 'all', target_class: '' })
+const annSaving = ref(false)
+const classList = ref([])
+
+async function fetchAnnouncements() {
+  try {
+    const token = localStorage.getItem('token')
+    const { data } = await axios.get(`${API}/announcements/all`, { headers: { Authorization: `Bearer ${token}` } })
+    if (data.success) announcements.value = data.data
+  } catch {}
+}
+
+async function fetchClassList() {
+  try {
+    const token = localStorage.getItem('token')
+    const { data } = await axios.get(`${API}/users/classes`, { headers: { Authorization: `Bearer ${token}` } })
+    classList.value = data.data || data || []
+  } catch {}
+}
+
+async function createAnnouncement() {
+  if (!annForm.value.title || !annForm.value.content) return
+  annSaving.value = true
+  try {
+    const token = localStorage.getItem('token')
+    await axios.post(`${API}/announcements`, {
+      title: annForm.value.title,
+      content: annForm.value.content,
+      priority: annForm.value.priority,
+      starts_at: annForm.value.starts_at || null,
+      expires_at: annForm.value.expires_at || null,
+      target_role: annForm.value.target_role || 'all',
+      target_class: annForm.value.target_class || null
+    }, { headers: { Authorization: `Bearer ${token}` } })
+    annForm.value = { title: '', content: '', priority: 'normal', starts_at: '', expires_at: '', target_role: 'all', target_class: '' }
+    annDialogVisible.value = false
+    await fetchAnnouncements()
+  } catch (e) {
+    const { ElMessage } = await import('element-plus')
+    ElMessage.error(e.response?.data?.message || '发布失败')
+  } finally { annSaving.value = false }
+}
+
+async function deleteAnnouncement(id) {
+  try {
+    const token = localStorage.getItem('token')
+    await axios.delete(`${API}/announcements/${id}`, { headers: { Authorization: `Bearer ${token}` } })
+    await fetchAnnouncements()
+  } catch {}
+}
+
 async function fetchStudentScore() {
   if (isAdmin.value) return
   try {
@@ -69,14 +122,21 @@ onMounted(async () => {
   activeMenu.value = defaultMenu.value
   await fetchStudentScore()
   try {
-    const { data: annData } = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:3000/api'}/announcements`)
-    if (annData.success) announcements.value = annData.data
+    const role = user.value.role || ''
+    const cls = user.value.class_name || ''
+    const params = new URLSearchParams()
+    if (role) params.set('role', role)
+    if (cls) params.set('class', cls)
+    const { data: annData } = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:3000/api'}/announcements?${params}`)
+    if (annData.success) {
+      announcements.value = annData.data
+    }
   } catch {}
 })
 
 watch(activeMenu, (val) => {
   if (val === 'welcome') fetchStudentScore()
-  if (val === 'admin-home') { fetchAdminStats(); fetchLoginLogs() }
+  if (val === 'admin-home') { fetchAdminStats(); fetchLoginLogs(); fetchAnnouncements(); fetchClassList() }
 })
 
 const navItems = computed(() => {
@@ -84,10 +144,10 @@ const navItems = computed(() => {
     return [
       { key: 'admin-home', label: '首页',     icon: '◈' },
       { key: 'audit',     label: '审核管理', icon: '◉' },
-      { key: 'standards', label: '评分标准', icon: '◎' },
       { key: 'users',     label: '用户管理', icon: '◆' },
       { key: 'metrics',   label: '指标管理', icon: '◇' },
       { key: 'semesters', label: '学期管理', icon: '▫' },
+      { key: 'standards', label: '评分标准', icon: '◎' },
     ]
   }
   return [
@@ -345,6 +405,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
           <button class="ann-close" @click="closedAnnouncements.add(ann.id)">×</button>
         </div>
       </TransitionGroup>
+
       <Transition name="page" mode="out-in">
         <div :key="activeMenu" class="page-slot">
       <div v-if="activeMenu === 'welcome'" class="welcome-view">
@@ -414,7 +475,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
       <!-- 管理端首页 -->
       <div v-else-if="activeMenu === 'admin-home' && isAdmin" class="admin-home">
 
-        <!-- 顶部标题横幅 -->
+        <!-- 顶部横幅 -->
         <div class="ah-banner">
           <div class="ah-banner-left">
             <div class="ah-eyebrow">AUDIT DASHBOARD</div>
@@ -431,52 +492,58 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 
         <div v-if="adminLoading" class="ah-loading">加载中…</div>
         <template v-else>
+          <div class="ah-main">
 
-
-          <!-- 底部两列：统计卡片 + 审核日历 -->
-          <div class="ah-bottom">
-            <!-- 左：三张统计卡片 -->
-            <div class="ah-stat-cards">
-              <div class="ah-stat-card" @click="goAudit('pending')">
-                <div class="ah-stat-bar" style="background:#E6A23C"></div>
-                <div class="ah-stat-body">
-                  <div class="ah-stat-num">{{ adminStats.pending }}</div>
-                  <div class="ah-stat-label">待审核</div>
+            <!-- 左列：统计卡片 -->
+            <div class="ah-col ah-col-stats">
+              <div class="ah-section-label">申请统计</div>
+              <div class="ah-stat-cards-new">
+                <div class="ah-scard" @click="goAudit('pending')">
+                  <div class="ah-scard-accent" style="background:#D97706"></div>
+                  <div class="ah-scard-body">
+                    <div class="ah-scard-top">
+                      <span class="ah-scard-tag" style="background:#FEF3C7;color:#92400E">待审核</span>
+                      <span class="ah-scard-pct" style="color:#D97706">{{ adminStats.total ? Math.round(adminStats.pending/adminStats.total*100) : 0 }}%</span>
+                    </div>
+                    <div class="ah-scard-num" style="color:#D97706">{{ adminStats.pending }}</div>
+                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.pending/adminStats.total*100,100)+'%':'0%',background:'#D97706'}"></div></div>
+                  </div>
                 </div>
-                <div class="ah-stat-pct" style="color:#E6A23C">{{ adminStats.total ? Math.round(adminStats.pending / adminStats.total * 100) : 0 }}%</div>
-                <svg class="ah-stat-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
-              </div>
-              <div class="ah-stat-card" @click="goAudit('appealing')">
-                <div class="ah-stat-bar" style="background:#C8392B"></div>
-                <div class="ah-stat-body">
-                  <div class="ah-stat-num">{{ adminStats.appealing }}</div>
-                  <div class="ah-stat-label">申诉中</div>
+                <div class="ah-scard" @click="goAudit('appealing')">
+                  <div class="ah-scard-accent" style="background:#C8392B"></div>
+                  <div class="ah-scard-body">
+                    <div class="ah-scard-top">
+                      <span class="ah-scard-tag" style="background:#FEE2E2;color:#991B1B">申诉中</span>
+                      <span class="ah-scard-pct" style="color:#C8392B">{{ adminStats.total ? Math.round(adminStats.appealing/adminStats.total*100) : 0 }}%</span>
+                    </div>
+                    <div class="ah-scard-num" style="color:#C8392B">{{ adminStats.appealing }}</div>
+                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.appealing/adminStats.total*100,100)+'%':'0%',background:'#C8392B'}"></div></div>
+                  </div>
                 </div>
-                <div class="ah-stat-pct" style="color:#C8392B">{{ adminStats.total ? Math.round(adminStats.appealing / adminStats.total * 100) : 0 }}%</div>
-                <svg class="ah-stat-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
-              </div>
-              <div class="ah-stat-card" @click="goAudit('reviewed')">
-                <div class="ah-stat-bar" style="background:#2E7D52"></div>
-                <div class="ah-stat-body">
-                  <div class="ah-stat-num">{{ adminStats.reviewed }}</div>
-                  <div class="ah-stat-label">已审批</div>
+                <div class="ah-scard" @click="goAudit('reviewed')">
+                  <div class="ah-scard-accent" style="background:#2E7D52"></div>
+                  <div class="ah-scard-body">
+                    <div class="ah-scard-top">
+                      <span class="ah-scard-tag" style="background:#D1FAE5;color:#065F46">已审批</span>
+                      <span class="ah-scard-pct" style="color:#2E7D52">{{ adminStats.total ? Math.round(adminStats.reviewed/adminStats.total*100) : 0 }}%</span>
+                    </div>
+                    <div class="ah-scard-num" style="color:#2E7D52">{{ adminStats.reviewed }}</div>
+                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.reviewed/adminStats.total*100,100)+'%':'0%',background:'#2E7D52'}"></div></div>
+                  </div>
                 </div>
-                <div class="ah-stat-pct" style="color:#2E7D52">{{ adminStats.total ? Math.round(adminStats.reviewed / adminStats.total * 100) : 0 }}%</div>
-                <svg class="ah-stat-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
               </div>
             </div>
 
-            <!-- 右：审核日历 -->
-            <div class="ah-panel">
-              <div class="ah-panel-header">
-                <div class="ah-panel-title">审核日历</div>
-                <div class="ah-cal-nav">
-                  <button class="ah-cal-btn" @click="prevMonth">‹</button>
-                  <span class="ah-cal-month">{{ calendarTitle }}</span>
-                  <button class="ah-cal-btn" @click="nextMonth">›</button>
-                </div>
+            <!-- 中列：审核日历 -->
+            <div class="ah-col ah-col-calendar">
+              <div class="ah-section-label">审核日历</div>
+              <div class="ah-card-wrap">
+              <div class="ah-cal-header">
+                <button class="ah-cal-btn" @click="prevMonth">‹</button>
+                <span class="ah-cal-month">{{ calendarTitle }}</span>
+                <button class="ah-cal-btn" @click="nextMonth">›</button>
               </div>
-              <div class="ah-panel-sub">每格颜色深浅反映当日审核量</div>
+              <div class="ah-panel-sub">颜色深浅反映当日审核量</div>
               <div class="ah-panel-divider"></div>
               <div class="ah-calendar">
                 <div class="ah-cal-weekdays">
@@ -508,13 +575,113 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
                   <span>多</span>
                 </div>
               </div>
+              </div>
+            </div>
+
+            <!-- 右列：公告列表 -->
+            <div class="ah-col ah-col-ann">
+              <div class="ah-ann-header">
+                <div class="ah-section-label" style="margin-bottom:0">公告管理</div>
+                <button class="ah-ann-publish-btn" @click="annDialogVisible = true">＋ 发布公告</button>
+              </div>
+              <div class="ah-ann-list-wrap">
+                <div v-if="announcements.length === 0" class="ah-ann-empty">暂无公告记录</div>
+                <div
+                  v-for="(ann, i) in announcements"
+                  :key="ann.id"
+                  class="ah-ann-item-new"
+                  :class="ann.priority === 'urgent' ? 'ann-item-urgent' : ''"
+                  :style="{ animationDelay: (0.08 + i * 0.06) + 's' }"
+                >
+                  <div class="ah-ann-item-left">
+                    <div class="ah-ann-priority-bar" :style="{background: ann.priority === 'urgent' ? '#C8392B' : '#6B7280'}"></div>
+                  </div>
+                  <div class="ah-ann-item-body">
+                    <div class="ah-ann-item-top">
+                      <span class="ah-ann-badge" :class="ann.priority === 'urgent' ? 'badge-urgent' : 'badge-normal'">{{ ann.priority === 'urgent' ? '紧急' : '普通' }}</span>
+                      <span class="ah-ann-title-text">{{ ann.title }}</span>
+                      <button class="ah-ann-del" @click="deleteAnnouncement(ann.id)">✕</button>
+                    </div>
+                    <div class="ah-ann-content">{{ ann.content }}</div>
+                    <div class="ah-ann-meta">
+                      <span v-if="ann.target_role && ann.target_role !== 'all'">{{ { student:'学生', class_committee:'班委', admin:'管理员' }[ann.target_role] || ann.target_role }}</span>
+                      <span v-if="ann.target_class"> · {{ ann.target_class }}</span>
+                      <span v-if="ann.expires_at"> · 至 {{ ann.expires_at.slice(0,10) }}</span>
+                      <span v-else> · 长期</span>
+                      <span v-if="ann.creator_name"> · by {{ ann.creator_name }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </template>
+
+        <!-- 发布公告弹窗 -->
+        <div v-if="annDialogVisible" class="ann-overlay" @click.self="annDialogVisible = false">
+          <div class="ann-modal">
+            <div class="ann-modal-head">
+              <span class="ann-modal-title">发布公告</span>
+              <button class="ann-modal-close" @click="annDialogVisible = false">✕</button>
+            </div>
+            <div class="ann-modal-body">
+              <div class="ann-field">
+                <label>标题 <span class="ann-req">*</span></label>
+                <input class="ann-input" v-model="annForm.title" placeholder="公告标题"/>
+              </div>
+              <div class="ann-field">
+                <label>内容 <span class="ann-req">*</span></label>
+                <textarea class="ann-textarea" v-model="annForm.content" placeholder="公告内容…" rows="4"></textarea>
+              </div>
+              <div class="ann-field-row">
+                <div class="ann-field">
+                  <label>优先级</label>
+                  <select class="ann-select" v-model="annForm.priority">
+                    <option value="normal">普通</option>
+                    <option value="urgent">紧急</option>
+                  </select>
+                </div>
+                <div class="ann-field">
+                  <label>推送角色</label>
+                  <select class="ann-select" v-model="annForm.target_role">
+                    <option value="all">全部用户</option>
+                    <option value="student">仅学生</option>
+                    <option value="class_committee">仅班委</option>
+                    <option value="admin">仅管理员</option>
+                  </select>
+                </div>
+              </div>
+              <div class="ann-field">
+                <label>推送班级（选填）</label>
+                <select class="ann-select" v-model="annForm.target_class">
+                  <option value="">全部班级</option>
+                  <option v-for="cls in classList" :key="cls" :value="cls">{{ cls }}</option>
+                </select>
+              </div>
+              <div class="ann-field-row">
+                <div class="ann-field">
+                  <label>生效时间（选填）</label>
+                  <input class="ann-input" type="datetime-local" v-model="annForm.starts_at"/>
+                </div>
+                <div class="ann-field">
+                  <label>失效时间（选填）</label>
+                  <input class="ann-input" type="datetime-local" v-model="annForm.expires_at"/>
+                </div>
+              </div>
+            </div>
+            <div class="ann-modal-foot">
+              <button class="ann-foot-cancel" @click="annDialogVisible = false">取消</button>
+              <button class="ann-foot-save" @click="createAnnouncement" :disabled="annSaving || !annForm.title || !annForm.content">
+                {{ annSaving ? '发布中…' : '发布公告' }}
+              </button>
             </div>
           </div>
+        </div>
 
-        </template>
       </div>
 
-      <!-- 审核管理 -->
+            <!-- 审核管理 -->
       <Audit v-else-if="activeMenu === 'audit' && isAdmin" />
 
       <!-- 用户管理 -->
@@ -1320,17 +1487,12 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 .ah-banner-rule {
   height: 1px;
   background: var(--border);
-  margin: 20px 0 40px;
+  margin: 16px 0 0;
 }
 
 
-/* ── 底部两列 ── */
-.ah-bottom {
-  display: grid;
-  grid-template-columns: 1fr 2fr;
-  gap: 24px;
-  animation: ahFadeUp 0.5s ease 0.3s both;
-}
+/* ── 底部两列（已废弃，保留兼容） ── */
+.ah-bottom { display: contents; }
 .ah-panel {
   border: 1px solid var(--border);
   background: var(--bg-sub, var(--bg));
@@ -1528,8 +1690,557 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 .nav-icon { transition: transform 0.15s ease; }
 .nav-item:hover .nav-icon { transform: scale(1.15); }
 
-/* ── 统计卡片错落入场 ── */
-.ah-stat-card:nth-child(1) { animation: ahFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.05s both; }
-.ah-stat-card:nth-child(2) { animation: ahFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.12s both; }
-.ah-stat-card:nth-child(3) { animation: ahFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.19s both; }
+/* ── 管理端首页三列布局（重制版） ── */
+.admin-home {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  background: var(--bg-subtle, #F5F4F0);
+}
+.admin-home .ah-banner {
+  padding: 24px 28px 16px;
+  flex-shrink: 0;
+  background: var(--bg, #FAFAF8);
+  border-bottom: 1px solid var(--border);
+}
+.ah-main {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 20px;
+  padding: 20px 24px;
+  align-items: stretch;
+}
+.ah-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+/* 通用区块标签 */
+.ah-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.8px;
+  color: var(--text-muted, #999);
+  text-transform: uppercase;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+
+/* ── 统计卡片新版 ── */
+.ah-stat-cards-new {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+.ah-scard {
+  display: flex;
+  align-items: stretch;
+  background: var(--bg, #FAFAF8);
+  border: 1px solid var(--border, #E0DED8);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06), 0 0 0 0 transparent;
+  cursor: pointer;
+  overflow: hidden;
+  flex: 1;
+  transition: box-shadow 0.18s ease, transform 0.18s ease;
+  animation: pageFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) both;
+}
+.ah-scard:nth-child(1) { animation-delay: 0.05s; }
+.ah-scard:nth-child(2) { animation-delay: 0.12s; }
+.ah-scard:nth-child(3) { animation-delay: 0.19s; }
+.ah-scard:hover { box-shadow: 0 6px 20px rgba(0,0,0,0.10); transform: translateY(-2px); }
+.ah-scard-accent {
+  width: 4px;
+  flex-shrink: 0;
+  border-radius: 0;
+}
+.ah-scard-body {
+  flex: 1;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ah-scard-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ah-scard-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  letter-spacing: 0.5px;
+}
+.ah-scard-pct {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+}
+.ah-scard-num {
+  font-size: 36px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -1px;
+}
+.ah-scard-bar {
+  height: 3px;
+  background: var(--border, #E0DED8);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 2px;
+}
+.ah-scard-fill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.6s cubic-bezier(0.22,1,0.36,1);
+}
+
+/* ── 登录日志新版 ── */
+.ah-logs-new {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: var(--bg, #FAFAF8);
+  border: 1px solid var(--border, #E0DED8);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+  animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.26s both;
+}
+.ah-log-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border, #E0DED8);
+  transition: background 0.12s;
+}
+.ah-log-row:last-child { border-bottom: none; }
+.ah-log-row:hover { background: var(--bg-subtle, #F5F4F0); }
+.ah-log-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted, #ccc);
+  flex-shrink: 0;
+}
+.ah-log-info {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.ah-log-uname {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #1A1A1A);
+  flex-shrink: 0;
+}
+.ah-log-umeta {
+  font-size: 11px;
+  color: var(--text-muted, #999);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 中列日历 */
+.ah-col-calendar { flex: 1; }
+.ah-col-calendar .ah-panel-header { display: flex; align-items: center; margin-bottom: 4px; flex-shrink: 0; }
+.ah-col-calendar .ah-calendar { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.ah-col-calendar .ah-cal-grid { flex: 1; }
+
+/* 通用卡片容器（带阴影、圆角） */
+.ah-card-wrap {
+  background: var(--bg, #FAFAF8);
+  border: 1px solid var(--border, #E0DED8);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+  padding: 16px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.1s both;
+}
+
+/* 公告列表新版 */
+.ah-ann-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  background: var(--bg, #FAFAF8);
+  border: 1px solid var(--border, #E0DED8);
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+  overflow: hidden;
+  flex: 1;
+  min-height: 320px;
+  animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.14s both;
+}
+.ah-ann-item-new {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border, #E0DED8);
+  transition: background 0.12s;
+  animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
+}
+.ah-ann-item-new:last-child { border-bottom: none; }
+.ah-ann-item-new:hover { background: var(--bg-subtle, #F5F4F0); }
+.ann-item-urgent { background: #FFF8F7; }
+.ann-item-urgent:hover { background: #FEF2F2; }
+.ah-ann-item-left { width: 4px; flex-shrink: 0; }
+.ah-ann-priority-bar { width: 100%; height: 100%; border-radius: 0; }
+.ah-ann-item-body { flex: 1; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+/* 右列公告 */
+.ah-col-ann { overflow: hidden; }
+.ah-ann-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+.ah-ann-input {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  transition: border-color 0.15s;
+}
+.ah-ann-input:focus { border-color: var(--text); }
+.ah-ann-textarea {
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  font-family: inherit;
+  transition: border-color 0.15s;
+}
+.ah-ann-textarea:focus { border-color: var(--text); }
+.ah-ann-row { display: flex; gap: 6px; }
+.ah-ann-select {
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+}
+.ah-ann-date { flex: 2; }
+.ah-ann-btn {
+  padding: 8px;
+  background: var(--text);
+  color: var(--bg);
+  border: none;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s;
+  letter-spacing: 0.5px;
+}
+.ah-ann-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.ah-ann-btn:not(:disabled):hover { opacity: 0.8; }
+.ah-ann-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+.ah-ann-empty { font-size: 12px; color: var(--text-muted); padding: 40px 16px; text-align: center; flex: 1; display: flex; align-items: center; justify-content: center; }
+.ah-ann-item {
+  border: 1px solid var(--border);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.ann-urgent-item { border-color: rgba(200,57,43,0.4); background: rgba(200,57,43,0.03); }
+.ah-ann-item-top { display: flex; align-items: center; gap: 6px; }
+.ah-ann-badge { font-size: 10px; font-weight: 700; padding: 1px 6px; letter-spacing: 0.5px; }
+.badge-urgent { background: rgba(200,57,43,0.12); color: #C8392B; }
+.badge-normal { background: rgba(0,0,0,0.06); color: var(--text-muted); }
+.ah-ann-title-text { flex: 1; font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ah-ann-del {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 4px;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: color 0.12s;
+}
+.ah-ann-del:hover { color: #C8392B; }
+.ah-ann-content { font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+.ah-ann-meta { font-size: 10px; color: var(--text-muted); opacity: 0.7; }
+
+/* ── 公告列表列 ── */
+.ah-ann-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+.ah-ann-header .ah-col-title { margin-bottom: 0; }
+.ah-ann-publish-btn {
+  padding: 6px 14px;
+  background: var(--text, #1A1A1A);
+  color: var(--bg, #FAFAF8);
+  border: none;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  letter-spacing: 0.5px;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  white-space: nowrap;
+}
+.ah-ann-publish-btn:hover { opacity: 0.8; transform: translateY(-1px); }
+.ah-ann-mode-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  letter-spacing: 0.3px;
+}
+.badge-modal { background: rgba(21,101,192,0.1); color: #1565C0; }
+.badge-banner { background: rgba(0,0,0,0.06); color: var(--text-muted, #888); }
+
+/* ── 审核日历 header 修正 ── */
+.ah-cal-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  flex-shrink: 0;
+}
+.ah-cal-header .ah-cal-month { flex: 1; text-align: center; font-size: 12px; font-weight: 600; }
+
+/* ── 发布公告弹窗 ── */
+.ann-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+  animation: pageFadeUp 0.2s cubic-bezier(0.22,1,0.36,1) both;
+}
+.ann-modal {
+  background: var(--bg, #FAFAF8);
+  width: 520px;
+  max-height: 90vh;
+  overflow-y: auto;
+  border: 1px solid var(--border, #E0DED8);
+  box-shadow: 0 24px 64px rgba(0,0,0,0.18);
+  animation: pageFadeUp 0.28s cubic-bezier(0.22,1,0.36,1) both;
+}
+.ann-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--border, #E0DED8);
+  flex-shrink: 0;
+}
+.ann-modal-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text, #1A1A1A);
+  letter-spacing: -0.2px;
+}
+.ann-modal-close {
+  background: none;
+  border: none;
+  font-size: 14px;
+  color: var(--text-muted, #999);
+  cursor: pointer;
+  padding: 2px 6px;
+  transition: color 0.12s;
+}
+.ann-modal-close:hover { color: var(--text, #1A1A1A); }
+.ann-modal-body {
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ann-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+}
+.ann-field label {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+  letter-spacing: 0.5px;
+  font-weight: 500;
+}
+.ann-req { color: #C62828; }
+.ann-field-row {
+  display: flex;
+  gap: 12px;
+}
+.ann-input {
+  padding: 8px 10px;
+  border: 1px solid var(--border, #E0DED8);
+  background: var(--bg, #FAFAF8);
+  color: var(--text, #1A1A1A);
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  transition: border-color 0.15s;
+}
+.ann-input:focus { border-color: var(--text, #1A1A1A); }
+.ann-textarea {
+  padding: 8px 10px;
+  border: 1px solid var(--border, #E0DED8);
+  background: var(--bg, #FAFAF8);
+  color: var(--text, #1A1A1A);
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font-family: inherit;
+  transition: border-color 0.15s;
+}
+.ann-textarea:focus { border-color: var(--text, #1A1A1A); }
+.ann-select {
+  padding: 8px 10px;
+  border: 1px solid var(--border, #E0DED8);
+  background: var(--bg, #FAFAF8);
+  color: var(--text, #1A1A1A);
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.ann-select:focus { border-color: var(--text, #1A1A1A); }
+.ann-modal-foot {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  padding: 14px 24px 20px;
+  border-top: 1px solid var(--border, #E0DED8);
+}
+.ann-foot-cancel {
+  padding: 8px 20px;
+  background: none;
+  border: 1px solid var(--border, #E0DED8);
+  color: var(--text-muted, #888);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s;
+}
+.ann-foot-cancel:hover { border-color: var(--text, #1A1A1A); color: var(--text, #1A1A1A); }
+.ann-foot-save {
+  padding: 8px 24px;
+  background: var(--text, #1A1A1A);
+  color: var(--bg, #FAFAF8);
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.ann-foot-save:disabled { opacity: 0.4; cursor: not-allowed; }
+.ann-foot-save:not(:disabled):hover { opacity: 0.8; }
+
+/* ── 公告列表项动效 ── */
+.ah-ann-item {
+  border: 1px solid var(--border);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+  animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
+}
+
+/* ── 弹窗式公告 ── */
+.ann-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3000;
+}
+.ann-modal-popup {
+  background: var(--bg, #FAFAF8);
+  width: 420px;
+  border: 1px solid var(--border, #E0DED8);
+  box-shadow: 0 24px 64px rgba(0,0,0,0.2);
+  padding: 28px 28px 20px;
+  animation: pageFadeUp 0.3s cubic-bezier(0.22,1,0.36,1) both;
+}
+.ann-modal-popup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.ann-modal-popup-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 10px;
+  letter-spacing: 0.5px;
+}
+.ann-modal-popup-count {
+  font-size: 11px;
+  color: var(--text-muted, #999);
+}
+.ann-modal-popup-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text, #1A1A1A);
+  margin-bottom: 10px;
+  line-height: 1.4;
+}
+.ann-modal-popup-content {
+  font-size: 13px;
+  color: var(--text-muted, #666);
+  line-height: 1.7;
+  margin-bottom: 20px;
+  white-space: pre-wrap;
+}
+.ann-modal-popup-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+.ann-modal-popup-btn {
+  padding: 9px 24px;
+  background: var(--text, #1A1A1A);
+  color: var(--bg, #FAFAF8);
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s;
+  letter-spacing: 0.3px;
+}
+.ann-modal-popup-btn:hover { opacity: 0.8; }
 </style>

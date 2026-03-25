@@ -76,3 +76,55 @@
 3. 清除损坏的 master-/relay-log- 文件，修复 MySQL 启动；加固安全（bind-address=127.0.0.1，修改 root 密码）；重建 zongce_db，从 test_namelist.xlsx 批量导入 41 名用户（40学生+1管理员）
 
 ---
+
+## v0.0.8
+## 2026-03-25 21:54:12
+
+**文件**：`server/.env`（服务器）
+**问题**：服务器 `.env` 文件丢失，`JWT_SECRET` 为空，后端所有需要鉴权的 API 均返回 401，前端表现为「加载指标失败」及全部页面数据无法加载
+**解决**：通过 `set +H`（关闭 bash 历史扩展）后逐行 `echo` 写入 `.env`，重建七个必要环境变量（PORT/DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME/JWT_SECRET），执行 `pm2 restart zongce-server --update-env` 重启后端，重新登录获取有效 Token
+**下次复现时**：SSH 登录服务器后依次执行：
+```bash
+set +H
+echo 'PORT=3000' > /www/wwwroot/zongce/server/.env
+echo 'DB_HOST=localhost' >> /www/wwwroot/zongce/server/.env
+echo 'DB_PORT=3306' >> /www/wwwroot/zongce/server/.env
+echo 'DB_USER=root' >> /www/wwwroot/zongce/server/.env
+echo 'DB_PASSWORD=<实际数据库密码>' >> /www/wwwroot/zongce/server/.env
+echo 'DB_NAME=zongce_db' >> /www/wwwroot/zongce/server/.env
+echo 'JWT_SECRET=<与DB_PASSWORD相同>' >> /www/wwwroot/zongce/server/.env
+pm2 restart zongce-server --update-env
+```
+然后退出登录、重新登录即可恢复正常
+
+---
+
+## v0.0.7
+## 2026-03-25 18:56:55
+
+**文件**：`client/src/views/UserManage.vue`、`server/seed-user.js`、`server/run-init.js`、`server/seed-metrics.js`
+**问题**：
+1. 批量导入用户时前端以 multipart/form-data 上传文件，但后端 batchImport 期望接收 JSON 格式 `{ users: [] }`，导致提示「users 数组不能为空」
+2. seed 脚本密码硬编码为空字符串，服务器执行时无法连接 MySQL
+3. seed-user.js 创建的是测试学生账号而非管理员账号
+4. 服务器 .env 密码被 git pull 覆盖为占位符，导致后端数据库连接失败
+5. 刷新页面跳转到个人网站主页（Nginx 缺少 SPA 路由支持）
+**解决**：
+1. 前端改为用 XLSX.js 解析 Excel 后将数据转为 JSON 数组，以 `application/json` 发送
+2. seed 脚本改为读取 `process.env.DB_PASSWORD`
+3. seed-user.js 改为创建 admin 角色管理员账号（学号 admin）
+4. 服务器执行 `git update-index --skip-worktree server/.env`，防止 git pull 覆盖 .env
+5. Nginx 新增 `/project/zongce/` location，配置 `try_files` SPA 刷新支持
+
+---
+## v0.0.9
+## 2026-03-25 23:59:29
+
+**文件**：`client/src/views/Home.vue`、`client/src/views/Audit.vue`
+**改动**：
+1. 管理员首页（admin-home）重制：三列等宽卡片布局，统计卡片放大数字（36px）、彩色标签+进度条，删除最近登录模块，日历和公告列表均用圆角阴影卡片包裹，背景改为浅灰底面；公告列表 `min-height: 320px` 保证等高
+2. 学期管理（SemesterManage.vue）重制：卡片式列表、左侧彩色状态条、已过期状态标注、统计卡片改为显示已过期数量
+3. 审核管理（Audit.vue）删除「发布公告」按钮和弹窗（功能已移至管理员首页），顶部操作按钮重做为 `hact-btn` 样式（圆角6px、导出深色实心、刷新轻描边）
+**解决**：界面视觉升级，功能保持不变
+
+---
