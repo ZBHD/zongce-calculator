@@ -48,10 +48,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - **bug 修复**：递增补丁版本号，写入 `logs/buglog.md`，更新 `README.md` 对应功能描述后的版本标注，同步修改 `Login.vue` 版本号，然后 commit
   - **新功能开发**：递增适当版本号，更新 `README.md` 功能简介、版本记录、更新日志（新增条目并标注版本号），同步修改 `Login.vue` 版本号，然后 commit
   - **混合改动**（同时含 bug 修复和新功能）：分别处理，更新 `README.md` 功能简介、版本记录、更新日志（新增条目并标注版本号），同步修改 `Login.vue` 版本号，版本号只递增一次，在该版本中同时记录开发与bug修复
-- **部署方式**：服务器无法访问 GitHub，必须通过以下流程部署：
+- **部署方式**：通过以下流程部署：
   1. 本地修改完成后，`git add` + `git commit` + `git push` 推送到 GitHub
-  2. SSH 登录服务器后执行：`cd /var/www/zongce-calculator && git pull && cd client && npm run build`（如仅改后端则不需要 build，改为 `pm2 restart zongce-server`）
+  2. SSH 登录服务器后执行 `bash /www/wwwroot/zongce/deploy.sh`（脚本自动 pull、build、复制前端、重启后端）
   3. **禁止用 scp 直接传文件**，统一走 git 流程
+  4. **服务器 `.env` 注意事项**：
+     - 服务器路径：`/www/wwwroot/zongce/server/.env`
+     - 已设置 `git update-index --skip-worktree server/.env`，git pull 不会覆盖它
+     - 若 `.env` 被意外覆盖，重新写入：`DB_PASSWORD=Z3UTdg3@FDVJO&B7PEteHDZe!ieS2YgemF`，`JWT_SECRET` 同值
+     - 写入后执行 `pm2 restart zongce-server --update-env`
+  5. **前端部署目录**：`/www/wwwroot/personal_website/project/zongce/`（由 deploy.sh 自动复制）
+  6. **Nginx 配置**：`/etc/nginx/sites-enabled/personal_website`，`/project/zongce/` location 已配置 SPA 刷新支持
 
 ## Development Commands
 
