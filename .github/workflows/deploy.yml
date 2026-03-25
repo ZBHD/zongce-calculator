@@ -102,11 +102,34 @@ jobs:
             # 重启服务
             pm2 restart zongce-server 2>/dev/null || pm2 start src/index.js --name zongce-server
             pm2 save
-            # 配置 Nginx
-            truncate -s 0 /etc/nginx/sites-available/zongce
-            printf 'location /project/zongce/ {\n    alias /www/wwwroot/zongce/client/;\n    index index.html;\n    try_files $uri $uri/ /project/zongce/index.html;\n}\nlocation /project/zongce/api/ {\n    proxy_pass http://localhost:3000/api/;\n    proxy_http_version 1.1;\n    proxy_set_header Host $host;\n    proxy_set_header X-Real-IP $remote_addr;\n}\n' > /etc/nginx/sites-available/zongce
-            # 合并到主 nginx 配置
-            if ! grep -q 'project/zongce' /etc/nginx/sites-available/personal_website; then
-              sed -i 's|location / {|include /etc/nginx/sites-available/zongce;\n    location / {|' /etc/nginx/sites-available/personal_website
-            fi
+            # 配置 Nginx zongce
+            python3 -c "
+open('/etc/nginx/sites-available/zongce','w').write('''location /project/zongce/ {
+    alias /www/wwwroot/zongce/client/;
+    index index.html;
+    try_files \$uri \$uri/ /project/zongce/index.html;
+}
+location /project/zongce/api/ {
+    proxy_pass http://localhost:3000/api/;
+    proxy_http_version 1.1;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Real-IP \$remote_addr;
+}
+''')
+"
+            # 重写主 Nginx 配置（确保只有一个 include）
+            python3 -c "
+open('/etc/nginx/sites-available/personal_website','w').write('''server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    root /www/wwwroot/personal_website;
+    index index.html;
+    server_name _;
+    include /etc/nginx/sites-available/zongce;
+    location / {
+        try_files \$uri \$uri/ /index.html;
+    }
+}
+''')
+"
             nginx -t && nginx -s reload
