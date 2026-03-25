@@ -1,0 +1,37 @@
+# 依赖
+node_modules/
+
+# 环境变量（含敏感信息，不提交）
+.env
+client/.env
+server/.env
+
+# 构建产物
+dist/
+client/dist/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 编辑器
+.vscode/
+.idea/
+
+# 日志
+*.log
+logs/*.log
+
+# 临时文件
+~$*
+*.tmp
+
+# 上传文件（本地附件）
+server/uploads/
+
+# Windows 临时文件
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
