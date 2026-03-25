@@ -188,4 +188,11 @@ async function archiveSemester(row) {
 .form-row label { font-size: 11px; color: var(--text-muted, #888); letter-spacing: 0.5px; }
 .form-input { padding: 8px 10px; border: 1px solid var(--border, #E0DED8); font-size: 13px; color: var(--text, #1A1A1A); background: var(--bg, #FAFAF8); outline: none; }
 .form-input:focus { border-color: var(--text, #1A1A1A); }
+
+@keyframes smFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.page-head  { animation: smFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both; }
+.table-wrap { animation: smFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.08s both; }
 </style>

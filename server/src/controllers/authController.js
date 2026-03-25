@@ -49,6 +49,10 @@ async function login(req, res) {
         is_first_login: user.is_first_login === 1,
       },
     });
+    // 异步记录登录日志，不影响响应
+    const ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.ip || '';
+    const ua = (req.headers['user-agent'] || '').slice(0, 255);
+    pool.query('INSERT INTO login_logs (user_id, ip, user_agent) VALUES (?, ?, ?)', [user.id, ip, ua]).catch(() => {});
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }

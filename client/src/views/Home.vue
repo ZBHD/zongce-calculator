@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, provide, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { ElMessageBox } from 'element-plus'
@@ -15,6 +15,7 @@ const router = useRouter()
 const user = computed(() => JSON.parse(localStorage.getItem('user') || '{}'))
 const isAdmin = computed(() => ['admin', 'class_committee'].includes(user.value.role))
 const activeMenu = ref('welcome')
+const stdOpen = ref({ academic: true, moral: false, physical: false, notes: false })
 
 const isDark = ref(localStorage.getItem('theme') === 'dark')
 function toggleTheme() {
@@ -44,53 +45,171 @@ const motto = ref(MOTTOS[Math.floor(Math.random() * MOTTOS.length)])
 const announcements = ref([])
 const closedAnnouncements = ref(new Set())
 
+async function fetchStudentScore() {
+  if (isAdmin.value) return
+  try {
+    const token = localStorage.getItem('token')
+    const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+    const semRes = await axios.get(`${API}/semesters/active`, { headers: { Authorization: `Bearer ${token}` } })
+    const semId = semRes.data?.data?.id
+    if (semId) {
+      const { data } = await axios.get(
+        `${API}/calculate/from-db/${user.value.id}/${semId}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      )
+      if (data.success) {
+        currentScore.value = data.data.total
+        scoreDetail.value = data.data
+      }
+    }
+  } catch {}
+}
+
 onMounted(async () => {
   activeMenu.value = defaultMenu.value
-  if (!isAdmin.value) {
-    try {
-      const token = localStorage.getItem('token')
-      const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-      const semRes = await axios.get(`${API}/semesters/active`, { headers: { Authorization: `Bearer ${token}` } })
-      const semId = semRes.data?.data?.id
-      if (semId) {
-        const { data } = await axios.get(
-          `${API}/calculate/from-db/${user.value.id}/${semId}`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        )
-        if (data.success) {
-          currentScore.value = data.data.total
-          scoreDetail.value = data.data
-        }
-      }
-    } catch {}
-  }
+  await fetchStudentScore()
   try {
     const { data: annData } = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:3000/api'}/announcements`)
     if (annData.success) announcements.value = annData.data
   } catch {}
 })
 
+watch(activeMenu, (val) => {
+  if (val === 'welcome') fetchStudentScore()
+  if (val === 'admin-home') { fetchAdminStats(); fetchLoginLogs() }
+})
+
 const navItems = computed(() => {
   if (isAdmin.value) {
     return [
-      { key: 'audit',     label: '审核管理' },
-      { key: 'standards', label: '评分标准' },
-      { key: 'users',     label: '用户管理' },
-      { key: 'metrics',   label: '指标管理' },
-      { key: 'semesters', label: '学期管理' },
+      { key: 'admin-home', label: '首页',     icon: '◈' },
+      { key: 'audit',     label: '审核管理', icon: '◉' },
+      { key: 'standards', label: '评分标准', icon: '◎' },
+      { key: 'users',     label: '用户管理', icon: '◆' },
+      { key: 'metrics',   label: '指标管理', icon: '◇' },
+      { key: 'semesters', label: '学期管理', icon: '▫' },
     ]
   }
   return [
-    { key: 'welcome',     label: '首页' },
-    { key: 'submission',  label: '综测填报' },
-    { key: 'applications',label: '我的申请' },
-    { key: 'simulate',    label: '冲刺模拟' },
-    { key: 'standards',   label: '评分标准' },
+    { key: 'welcome',     label: '首页',     icon: '◈' },
+    { key: 'submission',  label: '综测填报', icon: '◉' },
+    { key: 'applications',label: '我的申请', icon: '◎' },
+    { key: 'simulate',    label: '冲刺模拟', icon: '◆' },
+    { key: 'standards',   label: '评分标准', icon: '◇' },
   ]
 })
 
-const defaultMenu = computed(() => isAdmin.value ? 'audit' : 'welcome')
+const defaultMenu = computed(() => isAdmin.value ? 'admin-home' : 'welcome')
 onMounted(() => { activeMenu.value = defaultMenu.value })
+
+// ── 管理端首页数据 ──
+const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const adminStats = ref({ pending: 0, appealing: 0, reviewed: 0, total: 0 })
+const allApps = ref([])
+const adminLoading = ref(false)
+
+async function fetchAdminStats() {
+  if (!isAdmin.value) return
+  adminLoading.value = true
+  try {
+    const token = localStorage.getItem('token')
+    const semRes = await axios.get(`${API}/semesters/active`, {
+      headers: { Authorization: `Bearer ${token}` }
+    }).catch(() => ({ data: { data: { id: null } } }))
+    const semId = semRes.data?.data?.id
+    const params = semId ? `?semester_id=${semId}` : ''
+    const { data } = await axios.get(`${API}/applications${params}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+    const apps = data.data || []
+    allApps.value = apps
+    const pending   = apps.filter(a => a.status === 'pending').length
+    const appealing = apps.filter(a => a.status === 'appealing').length
+    const reviewed  = apps.filter(a => a.status === 'approved' || a.status === 'rejected').length
+    adminStats.value = { pending, appealing, reviewed, total: apps.length }
+  } catch { /* silent */ } finally {
+    adminLoading.value = false
+  }
+}
+
+// 审核日历数据：按日期统计已审核数量
+const calendarData = computed(() => {
+  const map = {}
+  for (const app of allApps.value) {
+    if (!app.reviewed_at) continue
+    const day = app.reviewed_at.slice(0, 10)
+    map[day] = (map[day] || 0) + 1
+  }
+  return map
+})
+
+// 日历当前月
+const calendarMonth = ref(new Date())
+const calendarDays = computed(() => {
+  const d = calendarMonth.value
+  const year = d.getFullYear()
+  const month = d.getMonth()
+  const firstDay = new Date(year, month, 1).getDay()
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const days = []
+  for (let i = 0; i < firstDay; i++) days.push(null)
+  for (let i = 1; i <= daysInMonth; i++) {
+    const key = `${year}-${String(month + 1).padStart(2,'0')}-${String(i).padStart(2,'0')}`
+    days.push({ date: i, key, count: calendarData.value[key] || 0 })
+  }
+  return days
+})
+const calendarTitle = computed(() => {
+  const d = calendarMonth.value
+  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`
+})
+function prevMonth() {
+  const d = calendarMonth.value
+  calendarMonth.value = new Date(d.getFullYear(), d.getMonth() - 1, 1)
+}
+function nextMonth() {
+  const d = calendarMonth.value
+  calendarMonth.value = new Date(d.getFullYear(), d.getMonth() + 1, 1)
+}
+
+// 登录动态
+const loginLogs = ref([])
+async function fetchLoginLogs() {
+  if (!isAdmin.value) return
+  try {
+    const token = localStorage.getItem('token')
+    const { data } = await axios.get(`${API}/auth/login-logs`, {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+    loginLogs.value = data.data || []
+  } catch { /* silent */ }
+}
+function parseUA(ua) {
+  if (!ua) return '未知设备'
+  if (/iPhone|Android.*Mobile|Mobile/i.test(ua)) return '手机'
+  if (/iPad|Android/i.test(ua)) return '平板'
+  return '电脑'
+}
+function formatLogTime(ts) {
+  if (!ts) return ''
+  const d = new Date(ts)
+  const now = new Date()
+  const diff = Math.floor((now - d) / 60000)
+  if (diff < 1) return '刚刚'
+  if (diff < 60) return `${diff} 分钟前`
+  if (diff < 1440) return `${Math.floor(diff/60)} 小时前`
+  return `${Math.floor(diff/1440)} 天前`
+}
+
+const auditInitTab = ref('pending')
+provide('auditInitTab', auditInitTab)
+
+function goAudit(tab) {
+  auditInitTab.value = tab
+  activeMenu.value = 'audit'
+}
+
+onMounted(() => { if (isAdmin.value) { fetchAdminStats(); fetchLoginLogs() } })
 
 function logout() {
   ElMessageBox.confirm('确定要退出登录吗？', '提示', {
@@ -103,6 +222,35 @@ function logout() {
     router.push('/login')
   })
 }
+
+// ── 管理员工作时长 ──
+const ADMIN_MOTTOS = [
+  '审核要仔细，公正是底线。',
+  '每一条申请背后都是学生的努力。',
+  '认真工作，是对同学最好的尊重。',
+  '保持专注，细节决定公平。',
+  '适时休息，才能持续高效。',
+  '你的审核，影响着每个人的综测结果。',
+  '静心处理，不急不躁。',
+  '一丝不苟，方显专业本色。',
+]
+const adminMotto = ref(ADMIN_MOTTOS[Math.floor(Math.random() * ADMIN_MOTTOS.length)])
+const loginTime = Date.now()
+const workDuration = ref({ h: 0, m: 0 })
+let durationTimer = null
+
+function updateDuration() {
+  const diff = Math.floor((Date.now() - loginTime) / 60000)
+  workDuration.value = { h: Math.floor(diff / 60), m: diff % 60 }
+}
+
+onMounted(() => {
+  if (isAdmin.value) {
+    updateDuration()
+    durationTimer = setInterval(updateDuration, 60000)
+  }
+})
+onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 </script>
 
 <template>
@@ -110,14 +258,30 @@ function logout() {
     <!-- 侧边栏 -->
     <aside class="sidebar">
       <div class="sidebar-brand">
-        <span class="brand-zh">综测</span>
-        <span class="brand-full">综合测评系统</span>
-        <button class="theme-btn" @click="toggleTheme" :title="isDark ? '切换亮色模式' : '切换暗色模式'">
-          {{ isDark ? '☀' : '☾' }}
-        </button>
+        <div class="brand-logo">
+          <svg viewBox="0 0 38 38" width="38" height="38" xmlns="http://www.w3.org/2000/svg">
+            <rect width="38" height="38" fill="#C8392B"/>
+            <!-- 上横 -->
+            <line x1="10" y1="11" x2="28" y2="11" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+            <!-- 斜线 -->
+            <line x1="27" y1="11" x2="11" y2="27" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+            <!-- 下横 -->
+            <line x1="10" y1="27" x2="28" y2="27" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+            <!-- 右下角计算器小方块 -->
+            <rect x="22" y="20" width="7" height="7" rx="1" fill="none" stroke="#fff" stroke-width="1.6"/>
+            <line x1="25.5" y1="22" x2="25.5" y2="25" stroke="#fff" stroke-width="1.2" stroke-linecap="round"/>
+            <line x1="23.5" y1="23.5" x2="27.5" y2="23.5" stroke="#fff" stroke-width="1.2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-zh">综合测评计算器</span>
+          <span class="brand-en">Zongce Calculator</span>
+        </div>
       </div>
 
       <nav class="sidebar-nav">
+        <div class="nav-group-label" v-if="!isAdmin">学生功能</div>
+        <div class="nav-group-label" v-if="isAdmin">管理功能</div>
         <button
           v-for="item in navItems"
           :key="item.key"
@@ -125,34 +289,67 @@ function logout() {
           :class="{ active: activeMenu === item.key }"
           @click="activeMenu = item.key"
         >
-          <span class="nav-dot" v-if="activeMenu === item.key"></span>
-          {{ item.label }}
+          <span class="nav-icon">{{ item.icon }}</span>
+          <span class="nav-label">{{ item.label }}</span>
+          <span class="nav-active-bar" v-if="activeMenu === item.key"></span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <div class="user-info">
-          <span class="user-name">{{ user.name }}</span>
-          <span class="user-id">{{ user.student_id }}</span>
+        <div class="theme-toggle" @click="toggleTheme" :title="isDark ? '切换亮色' : '切换暗色'">
+          <div class="toggle-track" :class="{ dark: isDark }">
+            <div class="toggle-thumb">
+              <span class="toggle-icon">{{ isDark ? '☀' : '☾' }}</span>
+            </div>
+          </div>
+          <span class="toggle-label">{{ isDark ? '亮色模式' : '暗色模式' }}</span>
         </div>
-        <button class="logout-btn" @click="logout">退出</button>
+        <div class="sidebar-user">
+          <div v-if="isAdmin" class="work-block">
+            <div class="work-block-bar"></div>
+            <div class="work-block-inner">
+              <div class="work-block-time">
+                <span class="work-num">{{ String(workDuration.h).padStart(2,'0') }}</span>
+                <span class="work-sep">h</span>
+                <span class="work-num">{{ String(workDuration.m).padStart(2,'0') }}</span>
+                <span class="work-sep">m</span>
+              </div>
+              <div class="work-block-label">持续工作中</div>
+              <div class="work-block-motto">{{ adminMotto }}</div>
+            </div>
+          </div>
+          <div class="user-avatar">{{ isAdmin ? '管' : '学' }}</div>
+          <div class="user-info">
+            <span class="user-name">{{ user.name }}</span>
+            <span class="user-id">{{ user.student_id }}</span>
+          </div>
+          <button class="logout-btn" @click="logout" title="退出登录">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7"/>
+              <polyline points="17 15 20 12 17 9"/>
+              <line x1="20" y1="12" x2="9" y2="12"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </aside>
 
     <!-- 主内容 -->
     <main class="main-content">
       <!-- 公告横幅 -->
-      <template v-for="ann in announcements" :key="ann.id">
-        <div v-if="!closedAnnouncements.has(ann.id)" class="ann-banner" :class="ann.priority === 'urgent' ? 'ann-urgent' : 'ann-normal'">
+      <TransitionGroup name="ann" tag="div">
+        <div v-for="ann in announcements" :key="ann.id" v-show="!closedAnnouncements.has(ann.id)" class="ann-banner" :class="ann.priority === 'urgent' ? 'ann-urgent' : 'ann-normal'">
           <span class="ann-icon">{{ ann.priority === 'urgent' ? '⚠' : '📢' }}</span>
           <span class="ann-title">{{ ann.title }}</span>
           <span class="ann-content">{{ ann.content }}</span>
           <button class="ann-close" @click="closedAnnouncements.add(ann.id)">×</button>
         </div>
-      </template>
+      </TransitionGroup>
+      <Transition name="page" mode="out-in">
+        <div :key="activeMenu" class="page-slot">
       <div v-if="activeMenu === 'welcome'" class="welcome-view">
-        <div class="welcome-inner">
-          <div class="welcome-eyebrow">欢迎回来</div>
+        <div class="welcome-top">
+          <div class="welcome-eyebrow">WELCOME BACK</div>
           <h1 class="welcome-name">{{ user.name }}</h1>
           <div class="welcome-divider"></div>
           <p class="welcome-desc">
@@ -161,18 +358,47 @@ function logout() {
           </p>
           <div class="welcome-actions">
             <button class="w-btn primary" @click="activeMenu = 'submission'">开始填报</button>
-            <button class="w-btn ghost" @click="activeMenu = 'simulate'">冲刺模拟</button>
+            <button class="w-btn ghost" @click="activeMenu = 'applications'">我的申请</button>
           </div>
+          <div class="welcome-motto">{{ motto }}</div>
         </div>
-        <div class="welcome-score-card">
-          <div class="score-card-label">当前综测得分</div>
-          <div class="score-card-num" v-if="currentScore !== null">{{ currentScore }}</div>
-          <div class="score-card-num placeholder" v-else>—</div>
-          <div class="score-card-sub" v-if="scoreDetail && currentScore !== null">
-            学习 {{ scoreDetail.academic }}/60 · 思想 {{ scoreDetail.moral }}/25 · 体美劳 {{ scoreDetail.physical }}/15
+
+        <div class="score-dashboard">
+          <div class="score-total-block">
+            <div class="score-total-label">当前综测总分</div>
+            <div class="score-total-num" v-if="currentScore !== null">{{ currentScore }}<span class="score-total-unit">/100</span></div>
+            <div class="score-total-num placeholder" v-else>—</div>
+            <div class="score-total-bar">
+              <div class="score-total-fill" :style="{ width: currentScore !== null ? Math.min(currentScore, 100) + '%' : '0%' }"></div>
+            </div>
           </div>
-          <div class="score-card-sub" v-else>暂无已审核得分</div>
-          <div class="score-card-motto">{{ motto }}</div>
+          <div class="score-breakdown" v-if="scoreDetail && currentScore !== null">
+            <div class="breakdown-item">
+              <div class="breakdown-header">
+                <span class="breakdown-label">学习成绩</span>
+                <span class="breakdown-val">{{ scoreDetail.academic }}<span class="breakdown-max">/60</span></span>
+              </div>
+              <div class="breakdown-bar"><div class="breakdown-fill academic" :style="{ width: (scoreDetail.academic / 60 * 100) + '%' }"></div></div>
+            </div>
+            <div class="breakdown-item">
+              <div class="breakdown-header">
+                <span class="breakdown-label">思想道德</span>
+                <span class="breakdown-val">{{ scoreDetail.moral }}<span class="breakdown-max">/25</span></span>
+              </div>
+              <div class="breakdown-bar"><div class="breakdown-fill moral" :style="{ width: (scoreDetail.moral / 25 * 100) + '%' }"></div></div>
+            </div>
+            <div class="breakdown-item">
+              <div class="breakdown-header">
+                <span class="breakdown-label">体美劳育</span>
+                <span class="breakdown-val">{{ scoreDetail.physical }}<span class="breakdown-max">/15</span></span>
+              </div>
+              <div class="breakdown-bar"><div class="breakdown-fill physical" :style="{ width: (scoreDetail.physical / 15 * 100) + '%' }"></div></div>
+            </div>
+          </div>
+          <div class="score-empty" v-else>
+            <span class="score-empty-icon">◎</span>
+            <span>暂无已审核得分</span>
+          </div>
         </div>
       </div>
 
@@ -184,6 +410,109 @@ function logout() {
 
       <!-- 冲刺模拟 -->
       <SimulatePanel v-else-if="activeMenu === 'simulate'" />
+
+      <!-- 管理端首页 -->
+      <div v-else-if="activeMenu === 'admin-home' && isAdmin" class="admin-home">
+
+        <!-- 顶部标题横幅 -->
+        <div class="ah-banner">
+          <div class="ah-banner-left">
+            <div class="ah-eyebrow">AUDIT DASHBOARD</div>
+            <h1 class="ah-title">审核工作台</h1>
+          </div>
+          <div class="ah-banner-right">
+            <div class="ah-total-block">
+              <span class="ah-total-num">{{ adminStats.total }}</span>
+              <span class="ah-total-label">本学期申请总量</span>
+            </div>
+          </div>
+        </div>
+        <div class="ah-banner-rule"></div>
+
+        <div v-if="adminLoading" class="ah-loading">加载中…</div>
+        <template v-else>
+
+
+          <!-- 底部两列：统计卡片 + 审核日历 -->
+          <div class="ah-bottom">
+            <!-- 左：三张统计卡片 -->
+            <div class="ah-stat-cards">
+              <div class="ah-stat-card" @click="goAudit('pending')">
+                <div class="ah-stat-bar" style="background:#E6A23C"></div>
+                <div class="ah-stat-body">
+                  <div class="ah-stat-num">{{ adminStats.pending }}</div>
+                  <div class="ah-stat-label">待审核</div>
+                </div>
+                <div class="ah-stat-pct" style="color:#E6A23C">{{ adminStats.total ? Math.round(adminStats.pending / adminStats.total * 100) : 0 }}%</div>
+                <svg class="ah-stat-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+              <div class="ah-stat-card" @click="goAudit('appealing')">
+                <div class="ah-stat-bar" style="background:#C8392B"></div>
+                <div class="ah-stat-body">
+                  <div class="ah-stat-num">{{ adminStats.appealing }}</div>
+                  <div class="ah-stat-label">申诉中</div>
+                </div>
+                <div class="ah-stat-pct" style="color:#C8392B">{{ adminStats.total ? Math.round(adminStats.appealing / adminStats.total * 100) : 0 }}%</div>
+                <svg class="ah-stat-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+              <div class="ah-stat-card" @click="goAudit('reviewed')">
+                <div class="ah-stat-bar" style="background:#2E7D52"></div>
+                <div class="ah-stat-body">
+                  <div class="ah-stat-num">{{ adminStats.reviewed }}</div>
+                  <div class="ah-stat-label">已审批</div>
+                </div>
+                <div class="ah-stat-pct" style="color:#2E7D52">{{ adminStats.total ? Math.round(adminStats.reviewed / adminStats.total * 100) : 0 }}%</div>
+                <svg class="ah-stat-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+            </div>
+
+            <!-- 右：审核日历 -->
+            <div class="ah-panel">
+              <div class="ah-panel-header">
+                <div class="ah-panel-title">审核日历</div>
+                <div class="ah-cal-nav">
+                  <button class="ah-cal-btn" @click="prevMonth">‹</button>
+                  <span class="ah-cal-month">{{ calendarTitle }}</span>
+                  <button class="ah-cal-btn" @click="nextMonth">›</button>
+                </div>
+              </div>
+              <div class="ah-panel-sub">每格颜色深浅反映当日审核量</div>
+              <div class="ah-panel-divider"></div>
+              <div class="ah-calendar">
+                <div class="ah-cal-weekdays">
+                  <span v-for="w in ['日','一','二','三','四','五','六']" :key="w">{{ w }}</span>
+                </div>
+                <div class="ah-cal-grid">
+                  <div
+                    v-for="(day, idx) in calendarDays"
+                    :key="idx"
+                    class="ah-cal-cell"
+                    :class="{
+                      empty: !day,
+                      'has-1': day && day.count === 1,
+                      'has-2': day && day.count === 2,
+                      'has-3': day && day.count >= 3 && day.count <= 5,
+                      'has-many': day && day.count > 5,
+                    }"
+                  >
+                    <span v-if="day" class="ah-cal-date">{{ day.date }}</span>
+                    <span v-if="day && day.count > 0" class="ah-cal-count">{{ day.count }}条</span>
+                  </div>
+                </div>
+                <div class="ah-cal-legend">
+                  <span>少</span>
+                  <span class="ah-leg-1"></span>
+                  <span class="ah-leg-2"></span>
+                  <span class="ah-leg-3"></span>
+                  <span class="ah-leg-4"></span>
+                  <span>多</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </template>
+      </div>
 
       <!-- 审核管理 -->
       <Audit v-else-if="activeMenu === 'audit' && isAdmin" />
@@ -206,96 +535,135 @@ function logout() {
         <div class="std-divider"></div>
         <div class="std-body">
           <section class="std-section">
-            <div class="std-l1">总分构成（100分）</div>
+            <div class="std-section-head" style="cursor:default">
+              <div class="std-l1">总分构成（100分）</div>
+            </div>
+            <div class="std-section-body">
             <table class="std-table">
               <thead><tr><th>类别</th><th>分值</th><th>说明</th></tr></thead>
               <tbody>
-                <tr><td>学习成绩</td><td>60分</td><td>课程成绩 + 专业技能</td></tr>
+                <tr><td>学习成绩</td><td>60分</td><td>专业成绩50分 + 专业技能10分</td></tr>
                 <tr><td>思想道德素质</td><td>25分</td><td>基础分8分 + 实践17分</td></tr>
-                <tr><td>体美劳素质</td><td>15分</td><td>基础分5分 + 实践10分</td></tr>
+                <tr><td>体美劳素质</td><td>15分</td><td>实践15分（无基础分）</td></tr>
               </tbody>
             </table>
+            </div>
           </section>
 
           <section class="std-section">
-            <div class="std-l1">学习成绩（60分）</div>
+            <div class="std-section-head" @click="stdOpen.academic = !stdOpen.academic">
+              <div class="std-l1">学习成绩（60分）</div>
+              <span class="std-section-toggle" :class="{ open: stdOpen.academic }">▾</span>
+            </div>
+            <div class="std-section-body" v-show="stdOpen.academic">
             <div class="std-l2">专业成绩（50分）</div>
             <p class="std-p">所有必修课平均分 × 50%（不含公共选修课）</p>
-            <div class="std-l2">专业技能（10分）各项上限</div>
+            <div class="std-l2">专业技能加减分项（上限10分）</div>
             <table class="std-table">
-              <thead><tr><th>项目</th><th>规则</th><th>上限</th></tr></thead>
+              <thead><tr><th>项目</th><th>计分规则</th><th>上限</th></tr></thead>
               <tbody>
                 <tr><td>不及格课程</td><td>每门 −2分</td><td>—</td></tr>
                 <tr><td>未参加教学实践</td><td>每次 −2分</td><td>—</td></tr>
-                <tr><td>英语四级</td><td>+4分（仅一次）</td><td>—</td></tr>
-                <tr><td>英语六级</td><td>+6分（仅一次）</td><td>—</td></tr>
-                <tr><td>普通话</td><td>一甲3.5/一乙3/二甲2.5/二乙2（仅一次）</td><td>—</td></tr>
-                <tr><td>计算机等级</td><td>一级1/二级3/三级4/四级6（仅一次）</td><td>—</td></tr>
+                <tr><td>英语四级（CET-4）</td><td>+4分，仅计一次</td><td>—</td></tr>
+                <tr><td>英语六级（CET-6）</td><td>+6分，仅计一次</td><td>—</td></tr>
+                <tr><td>普通话水平测试</td><td>一甲 +3.5 / 一乙 +3 / 二甲 +2.5 / 二乙 +2，仅计一次</td><td>—</td></tr>
+                <tr><td>计算机等级证书</td><td>一级 +1 / 二级 +3 / 三级 +4 / 四级 +6，仅计一次</td><td>—</td></tr>
                 <tr><td>职业资格证书</td><td>每本+3分</td><td>6分</td></tr>
-                <tr><td>团体学科竞赛</td><td>排名前7加分，国家8/7/6/5/参与4，省6/5/4/3/参与2，市5/4.5/3.5/2.5/参与1.5，校4/3.5/3/2/参与1，院3/2.5/2/1/参与0.5</td><td>8分</td></tr>
-                <tr><td>个人学科竞赛</td><td>国家10/9/8/7/参与5，省8/7/6/5/参与3，市6/5/4/3/参与2，校5/4/3/2/参与1，院4/3/2/1.5/参与1</td><td>10分</td></tr>
-                <tr><td>创新创业项目（团队前7）</td><td>国家8/省6/校5</td><td>8分</td></tr>
-                <tr><td>社会实践（团队前7）</td><td>国家8/省6/市校5/院3</td><td>8分</td></tr>
-                <tr><td>社会实践（个人）</td><td>国家10/省8/市校6/院4</td><td>10分</td></tr>
-                <tr><td>发表论文</td><td>按期刊类别A–E和作者排名计分</td><td>10分</td></tr>
-                <tr><td>教师科研/教研项目</td><td>每项+2分</td><td>6分</td></tr>
-                <tr><td>创新创业孵化项目</td><td>每项+2分</td><td>4分</td></tr>
-                <tr><td>发明专利</td><td>+10分</td><td>10分</td></tr>
-                <tr><td>实用新型/软件著作/外观设计专利</td><td>每项+2分</td><td>10分</td></tr>
+                <tr><td>团体学科竞赛（前7名）</td><td>国家：一8/二7/三6/四5/参与4；省：一6/二5/三4/四3/参与2；市：一5/二4.5/三3.5/四2.5/参与1.5；校：一4/二3.5/三3/四2/参与1；院：一3/二2.5/三2/四1/参与0.5</td><td>8分</td></tr>
+                <tr><td>个人学科竞赛</td><td>国家：一10/二9/三8/四7/参与4；省：一8/二7/三6/四5/参与3；市：一6/二5/三4/四3/参与2；校：一5/二4/三3/四2/参与1；院：一4/二3/三2/四1.5/参与1</td><td>10分</td></tr>
+                <tr><td>创新创业项目（团队前7）</td><td>国家级 8分 / 省级 6分 / 校级 5分</td><td>8分</td></tr>
+                <tr><td>社会实践（团队前7）</td><td>国家级 8分 / 省级 6分 / 市级或校级 5分 / 院级 3分</td><td>8分</td></tr>
+                <tr><td>社会实践（个人）</td><td>国家级 10分 / 省级 8分 / 市级或校级 6分 / 院级 4分</td><td>10分</td></tr>
+                <tr><td>论文发表（A类）</td><td>第1作者10/第2作者8/第3作者6/其他4分</td><td rowspan="5">10分</td></tr>
+                <tr><td>论文发表（B类）</td><td>第1作者8/第2作者6/第3作者4/其他2分</td></tr>
+                <tr><td>论文发表（C类）</td><td>第1作者6/第2作者5/第3作者4/其他2分</td></tr>
+                <tr><td>论文发表（D类）</td><td>第1作者5/第2作者4/第3作者3/其他1分</td></tr>
+                <tr><td>论文发表（E类）</td><td>第1作者4/第2作者3/第3作者2/其他0.5分</td></tr>
+                <tr><td>教师科研项目</td><td>每项 +2分</td><td>6分</td></tr>
+                <tr><td>创业孵化项目</td><td>每项 +2分</td><td>4分</td></tr>
+                <tr><td>专利（发明专利）</td><td>+10分</td><td rowspan="2">10分</td></tr>
+                <tr><td>专利（实用新型/软件著作权/外观设计）</td><td>每项 +2分</td></tr>
               </tbody>
             </table>
+            </div>
           </section>
 
           <section class="std-section">
-            <div class="std-l1">思想道德素质（25分）</div>
+            <div class="std-section-head" @click="stdOpen.moral = !stdOpen.moral">
+              <div class="std-l1">思想道德素质（25分）</div>
+              <span class="std-section-toggle" :class="{ open: stdOpen.moral }">▾</span>
+            </div>
+            <div class="std-section-body" v-show="stdOpen.moral">
             <div class="std-l2">基础分（8分）</div>
             <p class="std-p">满足6项基本行为规范得满分8分</p>
             <div class="std-l2">实践分（17分）各项上限</div>
             <table class="std-table">
-              <thead><tr><th>项目</th><th>规则</th><th>上限</th></tr></thead>
+              <thead><tr><th>项目</th><th>计分规则</th><th>上限</th></tr></thead>
               <tbody>
-                <tr><td>政治活动（讲座/会议/党团日）</td><td>每次+0.5分</td><td>10分</td></tr>
-                <tr><td>马克思主义培训</td><td>每次+0.5分</td><td>5分</td></tr>
-                <tr><td>文明宿舍</td><td>校级3/院级2/流动红旗每人1分</td><td>6分</td></tr>
-                <tr><td>班级职务</td><td>班长/团支书3/学委2/其他班委1（取最高职务）</td><td>10分</td></tr>
-                <tr><td>学生会职务</td><td>主席5/副主席4/部长3等</td><td>10分</td></tr>
+                <tr><td>政治活动（讲座/会议/党团日）</td><td>每次 +0.5分</td><td>10分</td></tr>
+                <tr><td>马克思主义培训</td><td>每次 +0.5分</td><td>5分</td></tr>
+                <tr><td>文明宿舍（校级）</td><td>+3分</td><td rowspan="3">6分</td></tr>
+                <tr><td>文明宿舍（院级）</td><td>+2分</td></tr>
+                <tr><td>文明宿舍（流动红旗）</td><td>每人每次 +1分</td></tr>
+                <tr><td>班级职务</td><td>班长/团支书 +3 / 学委 +2 / 其他班委/宿舍长 +1 / 课代表/通信员 +0.5，同时担任多职取最高分</td><td>10分</td></tr>
+                <tr><td>学生会职务</td><td>第一负责人 +5 / 第二三负责人 +4 / 部门负责人 +3 / 干事 +1，同时担任多职取最高分</td><td>10分</td></tr>
+                <tr><td>社团干部</td><td>第一负责人 +3 / 第二负责人 +2 / 干事 +1，同时担任多职取最高分</td><td>—</td></tr>
+                <tr><td>学校干部</td><td>部长及以上 +5 / 委员 +3，同时担任多职取最高分</td><td>—</td></tr>
                 <tr><td>政治竞赛（团队前7）</td><td>同学科竞赛团体规则</td><td>8分</td></tr>
                 <tr><td>政治竞赛（个人）</td><td>同学科竞赛个人规则</td><td>10分</td></tr>
-                <tr><td>志愿服务</td><td>每次+0.5分</td><td>5分</td></tr>
-                <tr><td>荣誉称号</td><td>国家6/省5/市4/校3/院1–2分</td><td>10分</td></tr>
+                <tr><td>志愿服务</td><td>每次 +0.5分</td><td>5分</td></tr>
+                <tr><td>荣誉称号</td><td>国家级 +6 / 省级 +5 / 市级 +4 / 校级 +3 / 院级 +1~2分</td><td>10分</td></tr>
               </tbody>
             </table>
+            </div>
           </section>
 
           <section class="std-section">
-            <div class="std-l1">体美劳素质（15分）</div>
-            <div class="std-l2">基础分（5分）</div>
-            <p class="std-p">满足体育健康基本要求得满分5分；体测优秀+2分，良好+1分</p>
-            <div class="std-l2">实践分（10分）各项上限</div>
+            <div class="std-section-head" @click="stdOpen.physical = !stdOpen.physical">
+              <div class="std-l1">体美劳素质（15分）</div>
+              <span class="std-section-toggle" :class="{ open: stdOpen.physical }">▾</span>
+            </div>
+            <div class="std-section-body" v-show="stdOpen.physical">
+            <div class="std-l2">实践分（15分）各项上限</div>
             <table class="std-table">
-              <thead><tr><th>项目</th><th>规则</th><th>上限</th></tr></thead>
+              <thead><tr><th>项目</th><th>计分规则</th><th>上限</th></tr></thead>
               <tbody>
+                <tr><td>青年志愿服务</td><td>每次 +1分</td><td>5分</td></tr>
+                <tr><td>加入社团/协会</td><td>每个 +2分</td><td>4分</td></tr>
                 <tr><td>体育竞赛（团队前7）</td><td>同学科竞赛团体规则</td><td>8分</td></tr>
                 <tr><td>体育竞赛（个人）</td><td>同学科竞赛个人规则</td><td>10分</td></tr>
                 <tr><td>文艺竞赛（团队前7）</td><td>同学科竞赛团体规则</td><td>8分</td></tr>
                 <tr><td>文艺竞赛（个人）</td><td>同学科竞赛个人规则</td><td>10分</td></tr>
-                <tr><td>志愿劳动</td><td>每次+0.5分</td><td>5分</td></tr>
-                <tr><td>文艺社团职务</td><td>社长3/副社长2/干事1分</td><td>3分</td></tr>
+                <tr><td>参加学校/学院文化活动（观众）</td><td>每次 +0.3分</td><td>6分</td></tr>
+                <tr><td>集体劳动（10人以上）</td><td>每次 +0.5分</td><td>5分</td></tr>
+                <tr><td>科普宣传活动</td><td>每次 +1分</td><td>4分</td></tr>
               </tbody>
             </table>
+            </div>
           </section>
 
           <section class="std-section">
-            <div class="std-l1">重要说明</div>
+            <div class="std-section-head" @click="stdOpen.notes = !stdOpen.notes">
+              <div class="std-l1">重要说明</div>
+              <span class="std-section-toggle" :class="{ open: stdOpen.notes }">▾</span>
+            </div>
+            <div class="std-section-body" v-show="stdOpen.notes">
             <ul class="std-list">
               <li>团体竞赛仅排名前7名成员计分，其余成员不计分</li>
-              <li>一次性证书（英语/普通话/计算机等级）仅在首次获得时计分</li>
-              <li>班级/学生会职务同时担任多个时，仅取最高分职务计分</li>
-              <li>填报时间：每学期开学后两周内</li>
+              <li>一次性证书（英语/普通话/计算机等级）仅在首次获得时计分，重复取得不重复计分</li>
+              <li>班级职务、学生会职务、社团干部同时担任多个时，各组内仅取最高分职务计分</li>
+              <li>专业技能分（10分）为加减分综合结果，不设下限（可为负数）</li>
+              <li>论文发表按发表刊物级别（A/B/C/D/E类）和作者排名综合计分，同类上限10分</li>
+              <li>专利发明专利与实用新型/软件著作权/外观设计专利合并上限10分</li>
+              <li>填报时间：每学期开学后两周内，截止后不再受理新申报</li>
+              <li>所有申报项目均需提供相应证明材料（证书、获奖证明等），审核通过后方可计分</li>
             </ul>
+            </div>
           </section>
         </div>
       </div>
+        </div>
+      </Transition>
     </main>
   </div>
 </template>
@@ -311,125 +679,268 @@ function logout() {
   font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
-/* 侧边栏 */
+/* ─── 侧边栏 ─── */
 .sidebar {
-  width: 200px;
+  width: 240px;
   flex-shrink: 0;
   background: var(--sidebar-bg);
   display: flex;
   flex-direction: column;
-  padding: 0;
   position: sticky;
   top: 0;
   height: 100vh;
+  border-right: 1px solid var(--sidebar-border);
 }
 
 .sidebar-brand {
-  padding: 36px 28px 28px;
+  padding: 28px 24px 24px;
   border-bottom: 1px solid var(--sidebar-border);
-  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
-.theme-btn {
-  position: absolute;
-  top: 20px;
-  right: 20px;
-  background: rgba(255,255,255,0.08);
-  border: 1px solid rgba(255,255,255,0.18);
-  color: rgba(250,250,248,0.9);
-  font-size: 18px;
-  width: 36px;
-  height: 36px;
-  cursor: pointer;
+.brand-logo {
+  width: 38px;
+  height: 38px;
+  background: #C8392B;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.2s;
-  padding: 0;
-  border-radius: 50%;
+  flex-shrink: 0;
 }
-.theme-btn:hover {
-  background: rgba(255,255,255,0.15);
-  border-color: rgba(255,255,255,0.4);
-  color: #fff;
-  transform: scale(1.1);
-}
-
+.brand-text { display: flex; flex-direction: column; gap: 2px; }
 .brand-zh {
-  display: block;
-  font-family: 'Noto Serif SC', serif;
-  font-size: 11px;
-  letter-spacing: 6px;
-  color: #C8392B;
-  margin-bottom: 6px;
-}
-.brand-full {
-  display: block;
   font-size: 13px;
-  color: rgba(250,250,248,0.55);
+  font-weight: 600;
+  color: var(--sidebar-text-active);
   letter-spacing: 1px;
+}
+.brand-en {
+  font-size: 10px;
+  color: var(--sidebar-text);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
 }
 
 .sidebar-nav {
   flex: 1;
-  padding: 24px 0;
+  padding: 16px 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  overflow-y: auto;
+}
+.nav-group-label {
+  font-size: 9px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--sidebar-text);
+  padding: 8px 24px 6px;
+  opacity: 0.5;
 }
 .nav-item {
   position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 28px;
+  padding: 11px 24px;
   background: none;
   border: none;
   color: var(--sidebar-text);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
-  transition: color 0.15s;
-  letter-spacing: 0.5px;
+  transition: color 0.15s, background 0.15s;
+  letter-spacing: 0.3px;
   font-family: inherit;
+  overflow: hidden;
 }
-.nav-item:hover { color: var(--sidebar-text-active); opacity: 0.8; }
-.nav-item.active { color: var(--sidebar-text-active); }
-.nav-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
+.nav-item:hover { color: var(--sidebar-text-active); background: rgba(255,255,255,0.04); }
+.nav-item.active {
+  color: var(--sidebar-text-active);
+  background: rgba(200,57,43,0.12);
+}
+.nav-active-bar {
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
   background: #C8392B;
-  flex-shrink: 0;
+  border-radius: 0 2px 2px 0;
 }
+.nav-icon {
+  font-size: 12px;
+  width: 16px;
+  text-align: center;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+.nav-item.active .nav-icon { opacity: 1; color: #C8392B; }
+.nav-label { flex: 1; }
 
+/* 底部：主题切换 + 用户信息 */
 .sidebar-footer {
-  padding: 20px 28px;
+  padding: 16px 24px 20px;
   border-top: 1px solid var(--sidebar-border);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 14px;
 }
-.user-info { display: flex; flex-direction: column; gap: 2px; }
-.user-name { font-size: 13px; color: var(--sidebar-text-active); opacity: 0.8; }
-.user-id { font-size: 11px; color: var(--sidebar-text); }
+
+/* 主题 toggle */
+.theme-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+  padding: 4px 0;
+}
+.toggle-track {
+  width: 44px;
+  height: 24px;
+  background: rgba(255,255,255,0.12);
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 12px;
+  position: relative;
+  transition: background 0.25s, border-color 0.25s;
+  flex-shrink: 0;
+}
+.toggle-track.dark {
+  background: rgba(200,57,43,0.25);
+  border-color: rgba(200,57,43,0.5);
+}
+.toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  background: rgba(255,255,255,0.9);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.25s;
+  font-size: 10px;
+  line-height: 1;
+}
+.toggle-track.dark .toggle-thumb {
+  transform: translateX(20px);
+  background: #C8392B;
+  color: #fff;
+}
+.toggle-label {
+  font-size: 11px;
+  color: var(--sidebar-text);
+  letter-spacing: 0.5px;
+}
+.theme-toggle:hover .toggle-track { border-color: rgba(255,255,255,0.4); }
+.theme-toggle:hover .toggle-label { color: var(--sidebar-text-active); }
+
+/* 用户信息行 */
+.sidebar-user {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.work-block {
+  width: 100%;
+  display: flex;
+  gap: 10px;
+  margin-bottom: 4px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--sidebar-border);
+}
+.work-block-bar {
+  width: 2px;
+  flex-shrink: 0;
+  background: #C8392B;
+  border-radius: 1px;
+  opacity: 0.7;
+}
+.work-block-inner {
+  flex: 1;
+  min-width: 0;
+}
+.work-block-time {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  margin-bottom: 3px;
+}
+.work-num {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 26px;
+  font-weight: 700;
+  color: #FAFAF8;
+  line-height: 1;
+  letter-spacing: 0;
+}
+.work-sep {
+  font-size: 13px;
+  color: rgba(250,250,248,0.6);
+  margin-right: 6px;
+  letter-spacing: 0;
+}
+.work-block-label {
+  font-size: 10px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: rgba(250,250,248,0.55);
+  margin-bottom: 6px;
+}
+.work-block-motto {
+  font-size: 11px;
+  color: rgba(250,250,248,0.5);
+  line-height: 1.6;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-avatar {
+  width: 30px;
+  height: 30px;
+  background: rgba(200,57,43,0.2);
+  border: 1px solid rgba(200,57,43,0.35);
+  color: #C8392B;
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: 'Noto Serif SC', serif;
+}
+.user-info { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.user-name { font-size: 12px; color: var(--sidebar-text-active); opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.user-id { font-size: 10px; color: var(--sidebar-text); }
 .logout-btn {
   background: none;
-  border: 1px solid rgba(255,255,255,0.15);
-  color: rgba(250,250,248,0.4);
-  font-size: 11px;
-  padding: 4px 10px;
+  border: 1px solid rgba(255,255,255,0.12);
+  color: rgba(250,250,248,0.35);
+  font-size: 14px;
+  width: 26px;
+  height: 26px;
   cursor: pointer;
-  letter-spacing: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   transition: all 0.15s;
+  flex-shrink: 0;
   font-family: inherit;
+  border-radius: 50%;
 }
-.logout-btn:hover { border-color: #C8392B; color: #C8392B; }
+.logout-btn:hover { border-color: #C8392B; color: #C8392B; background: rgba(200,57,43,0.1); }
 
-/* 主内容区 */
+/* ─── 主内容区 ─── */
 .main-content {
   flex: 1;
   overflow-y: auto;
   min-height: 100vh;
+  position: relative;
 }
 
 /* 公告横幅 */
@@ -454,47 +965,54 @@ function logout() {
 }
 .ann-close:hover { opacity: 1; }
 
-/* 欢迎页 */
+/* ─── 首页欢迎 ─── */
 .welcome-view {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 80px 72px;
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  gap: 0;
   min-height: 100vh;
+  align-items: stretch;
+}
+.welcome-top {
+  padding: 80px 64px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 .welcome-eyebrow {
-  font-size: 11px;
-  letter-spacing: 4px;
+  font-size: 10px;
+  letter-spacing: 5px;
   color: #C8392B;
   text-transform: uppercase;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
+  font-weight: 500;
 }
 .welcome-name {
   font-family: 'Noto Serif SC', serif;
-  font-size: 48px;
+  font-size: 52px;
   font-weight: 700;
   color: var(--text);
   line-height: 1.1;
   margin-bottom: 28px;
 }
 .welcome-divider {
-  width: 40px;
-  height: 2px;
+  width: 32px;
+  height: 3px;
   background: #C8392B;
-  margin-bottom: 24px;
+  margin-bottom: 28px;
 }
 .welcome-desc {
   font-size: 14px;
   color: var(--text-muted);
   line-height: 2;
-  margin-bottom: 40px;
-  max-width: 400px;
+  margin-bottom: 44px;
+  max-width: 420px;
 }
-.welcome-actions { display: flex; gap: 16px; }
+.welcome-actions { display: flex; gap: 14px; margin-bottom: 48px; }
 .w-btn {
   padding: 13px 32px;
-  font-size: 13px;
-  letter-spacing: 2px;
+  font-size: 12px;
+  letter-spacing: 3px;
   cursor: pointer;
   border: none;
   transition: all 0.15s;
@@ -504,55 +1022,514 @@ function logout() {
 .w-btn.primary:hover { background: var(--accent); }
 .w-btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
 .w-btn.ghost:hover { border-color: var(--text); }
+.welcome-motto {
+  font-size: 12px;
+  color: var(--text-faint);
+  letter-spacing: 1px;
+  font-style: italic;
+}
 
-.welcome-deco { text-align: right; opacity: 0.06; user-select: none; }
-.deco-num {
+/* 得分仪表盘 */
+.score-dashboard {
+  background: var(--bg-sub);
+  border-left: 1px solid var(--border);
+  padding: 60px 40px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 32px;
+}
+.score-total-block {}
+.score-total-label {
+  font-size: 10px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+.score-total-num {
   font-family: 'Noto Serif SC', serif;
-  font-size: 160px;
+  font-size: 72px;
   font-weight: 700;
-  color: #1A1A1A;
+  color: var(--text);
   line-height: 1;
+  margin-bottom: 16px;
 }
-.deco-sub {
-  font-size: 20px;
-  letter-spacing: 8px;
-  color: #1A1A1A;
+.score-total-num.placeholder { color: var(--text-faint); }
+.score-total-unit { font-size: 20px; color: var(--text-muted); font-weight: 400; margin-left: 4px; }
+.score-total-bar {
+  height: 3px;
+  background: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
 }
+.score-total-fill {
+  height: 100%;
+  background: #C8392B;
+  border-radius: 2px;
+  transition: width 0.6s ease;
+}
+.score-breakdown { display: flex; flex-direction: column; gap: 18px; }
+.breakdown-item {}
+.breakdown-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 7px;
+}
+.breakdown-label { font-size: 12px; color: var(--text-sub); letter-spacing: 0.5px; }
+.breakdown-val { font-size: 16px; font-weight: 700; color: var(--text); font-family: 'Noto Serif SC', serif; }
+.breakdown-max { font-size: 11px; color: var(--text-faint); font-weight: 400; }
+.breakdown-bar {
+  height: 4px;
+  background: var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.breakdown-fill {
+  height: 100%;
+  border-radius: 2px;
+  transition: width 0.5s ease;
+}
+.breakdown-fill.academic { background: #C8392B; }
+.breakdown-fill.moral { background: #2E7D52; }
+.breakdown-fill.physical { background: #1D4ED8; }
+.score-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-faint);
+  font-size: 13px;
+  padding: 24px 0;
+}
+.score-empty-icon { font-size: 32px; opacity: 0.3; }
 
-/* 分数卡片 */
-.welcome-score-card {
-  display: flex; flex-direction: column; align-items: flex-end; justify-content: center;
-  gap: 10px; min-width: 200px;
+/* ─── 评分标准 ─── */
+.standards-view {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 56px 48px;
 }
-.score-card-label { font-size: 11px; letter-spacing: 3px; color: #BEBEBB; }
-.score-card-num {
+.std-head { margin-bottom: 8px; }
+.std-title {
   font-family: 'Noto Serif SC', serif;
-  font-size: 72px; font-weight: 700; color: var(--text); line-height: 1;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 6px;
 }
-.score-card-num.placeholder { color: var(--border); }
-.score-card-sub { font-size: 12px; color: #999; letter-spacing: 0.5px; }
-.score-card-motto {
-  font-size: 12px; color: var(--accent); letter-spacing: 1px;
-  max-width: 200px; text-align: right; line-height: 1.8;
-  border-top: 1px solid var(--border); padding-top: 10px; margin-top: 4px;
+.std-hint { font-size: 12px; color: var(--text-faint); letter-spacing: 0.5px; }
+.std-divider { height: 1px; background: var(--border); margin-bottom: 40px; }
+.std-body { display: flex; flex-direction: column; gap: 28px; }
+.std-section {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  overflow: hidden;
 }
-
-/* 评分标准 */
-.standards-view { padding: 40px 48px; overflow-y: auto; height: 100%; }
-.std-head { margin-bottom: 20px; }
-.std-title { font-family: 'Noto Serif SC', serif; font-size: 22px; font-weight: 700; color: var(--text); }
-.std-hint { font-size: 12px; color: var(--text-faint); margin-top: 6px; letter-spacing: 0.5px; }
-.std-divider { height: 1px; background: var(--border); margin-bottom: 32px; }
-.std-body { display: flex; flex-direction: column; gap: 36px; }
-.std-section {}
-.std-l1 { font-family: 'Noto Serif SC', serif; font-size: 16px; font-weight: 700; color: var(--text); margin-bottom: 16px; padding-left: 10px; border-left: 3px solid var(--accent); }
-.std-l2 { font-size: 13px; font-weight: 600; color: var(--text-sub); margin: 14px 0 8px; }
-.std-p { font-size: 13px; color: var(--text-sub); line-height: 1.8; margin-bottom: 8px; }
+.std-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  cursor: pointer;
+  user-select: none;
+  background: var(--bg-sub);
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s;
+}
+.std-section-head:hover { background: var(--bg-hover); }
+.std-l1 {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.std-l1::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 16px;
+  background: #C8392B;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.std-section-toggle {
+  font-size: 11px;
+  color: var(--text-faint);
+  letter-spacing: 1px;
+  transition: transform 0.2s;
+}
+.std-section-toggle.open { transform: rotate(180deg); }
+.std-section-body { padding: 20px; }
+.std-l2 { font-size: 12px; font-weight: 600; color: var(--text-sub); margin: 16px 0 8px; letter-spacing: 0.5px; text-transform: uppercase; }
+.std-l2:first-child { margin-top: 0; }
+.std-p { font-size: 13px; color: var(--text-sub); line-height: 1.8; margin-bottom: 10px; }
 .std-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.std-table th { background: var(--bg-sub); color: var(--text-muted); font-weight: 500; text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); letter-spacing: 1px; font-size: 11px; }
-.std-table td { padding: 9px 12px; border-bottom: 1px solid var(--border-light); color: var(--text-sub); line-height: 1.6; }
+.std-table th { background: var(--bg-sub); color: var(--text-muted); font-weight: 500; text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); letter-spacing: 1px; font-size: 10px; text-transform: uppercase; }
+.std-table td { padding: 9px 12px; border-bottom: 1px solid var(--border-light); color: var(--text-sub); line-height: 1.6; vertical-align: top; }
 .std-table tr:last-child td { border-bottom: none; }
 .std-table tr:hover td { background: var(--bg-hover); }
-.std-list { padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
-.std-list li { font-size: 13px; color: var(--text-sub); line-height: 1.8; }
+.std-list { padding-left: 0; display: flex; flex-direction: column; gap: 8px; list-style: none; }
+.std-list li {
+  font-size: 13px;
+  color: var(--text-sub);
+  line-height: 1.8;
+  padding-left: 16px;
+  position: relative;
+}
+.std-list li::before {
+  content: '—';
+  position: absolute;
+  left: 0;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+/* ── 管理端首页 ── */
+.admin-home {
+  padding: 48px 56px;
+  height: 100%;
+  overflow-y: auto;
+  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+.ah-head { margin-bottom: 40px; }
+.ah-eyebrow {
+  font-size: 10px;
+  letter-spacing: 4px;
+  color: var(--text-faint);
+  margin-bottom: 10px;
+}
+.ah-title {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 20px;
+}
+.ah-divider { height: 1px; background: var(--border); }
+
+.ah-loading { padding: 80px 0; text-align: center; font-size: 14px; color: var(--text-faint); }
+
+/* 三张卡片 */
+.ah-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  margin-bottom: 48px;
+}
+.ah-card {
+  padding: 32px 28px 24px;
+  border: 1px solid var(--border);
+  background: var(--bg-sub, var(--bg));
+  position: relative;
+  overflow: hidden;
+  transition: border-color 0.2s;
+  animation: ahFadeUp 0.5s ease both;
+  cursor: pointer;
+}
+.ah-card:nth-child(1) { animation-delay: 0.05s; }
+.ah-card:nth-child(2) { animation-delay: 0.12s; }
+.ah-card:nth-child(3) { animation-delay: 0.19s; }
+@keyframes ahFadeUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.ah-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+}
+.pending-card::before  { background: #E6A23C; }
+.appealing-card::before { background: #C8392B; }
+.reviewed-card::before  { background: var(--green, #2E7D52); }
+.ah-card:hover { border-color: var(--text-muted); }
+
+.ah-card-icon {
+  color: var(--text-faint);
+  margin-bottom: 20px;
+}
+.pending-card  .ah-card-icon { color: #E6A23C; }
+.appealing-card .ah-card-icon { color: #C8392B; }
+.reviewed-card .ah-card-icon  { color: var(--green, #2E7D52); }
+
+.ah-card-num {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 52px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1;
+  margin-bottom: 8px;
+}
+.ah-card-label {
+  font-size: 12px;
+  letter-spacing: 2px;
+  color: var(--text-muted);
+  margin-bottom: 20px;
+}
+.ah-card-bar {
+  height: 2px;
+  background: var(--border);
+  border-radius: 1px;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.ah-bar-fill {
+  height: 100%;
+  border-radius: 1px;
+  transition: width 0.8s ease;
+}
+.pending-card  .ah-bar-fill  { background: #E6A23C; }
+.appealing-card .ah-bar-fill { background: #C8392B; }
+.reviewed-card .ah-bar-fill  { background: var(--green, #2E7D52); }
+.ah-card-sub { font-size: 11px; color: var(--text-faint); }
+
+/* ── 新顶部横幅 ── */
+.ah-banner {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 0;
+  animation: ahFadeUp 0.4s ease both;
+}
+.ah-banner-left { flex: 1; }
+.ah-banner-right {
+  text-align: right;
+  padding-bottom: 4px;
+}
+.ah-total-num {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 40px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1;
+  display: block;
+}
+.ah-total-label {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--text-faint);
+  display: block;
+  margin-top: 4px;
+}
+.ah-banner-rule {
+  height: 1px;
+  background: var(--border);
+  margin: 20px 0 40px;
+}
+
+
+/* ── 底部两列 ── */
+.ah-bottom {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 24px;
+  animation: ahFadeUp 0.5s ease 0.3s both;
+}
+.ah-panel {
+  border: 1px solid var(--border);
+  background: var(--bg-sub, var(--bg));
+  padding: 24px 24px 20px;
+}
+.ah-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.ah-panel-title {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.ah-panel-badge {
+  font-size: 9px;
+  letter-spacing: 2px;
+  color: var(--text-faint);
+  border: 1px solid var(--border);
+  padding: 2px 7px;
+}
+.ah-panel-sub {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-bottom: 16px;
+}
+.ah-panel-divider { height: 1px; background: var(--border); margin-bottom: 16px; }
+.ah-empty-sm { font-size: 12px; color: var(--text-faint); padding: 20px 0; text-align: center; }
+
+/* 统计卡片（底部左侧） */
+.ah-stat-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+.ah-stat-card {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  border: 1px solid var(--border);
+  background: var(--bg-sub, var(--bg));
+  cursor: pointer;
+  transition: border-color 0.18s, background 0.18s;
+  overflow: hidden;
+  min-height: 72px;
+}
+.ah-stat-card:hover { border-color: var(--text-muted); background: var(--bg-hover); }
+.ah-stat-bar {
+  width: 3px;
+  align-self: stretch;
+  flex-shrink: 0;
+}
+.ah-stat-body {
+  flex: 1;
+  padding: 16px 18px;
+}
+.ah-stat-num {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 40px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1;
+  margin-bottom: 6px;
+}
+.ah-stat-label {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: var(--text-muted);
+}
+.ah-stat-arrow {
+  color: var(--text-faint);
+  margin-right: 18px;
+  flex-shrink: 0;
+  transition: transform 0.18s;
+}
+.ah-stat-card:hover .ah-stat-arrow { transform: translateX(3px); color: var(--text-muted); }
+.ah-stat-pct {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 22px;
+  font-weight: 700;
+  margin-right: 14px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+/* 审核日历 */
+.ah-cal-nav { display: flex; align-items: center; gap: 8px; }
+.ah-cal-btn {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  width: 22px; height: 22px;
+  cursor: pointer;
+  font-size: 14px;
+  display: flex; align-items: center; justify-content: center;
+  transition: border-color 0.15s;
+}
+.ah-cal-btn:hover { border-color: var(--text); color: var(--text); }
+.ah-cal-month { font-size: 11px; color: var(--text-muted); letter-spacing: 0.5px; min-width: 72px; text-align: center; }
+.ah-calendar { margin-top: 0; }
+.ah-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  margin-bottom: 4px;
+}
+.ah-cal-weekdays span { text-align: center; font-size: 11px; color: var(--text-muted); padding: 4px 0; font-weight: 500; letter-spacing: 0.5px; }
+.ah-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; padding: 4px; overflow: visible; }
+.ah-cal-cell {
+  min-height: 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+  background: rgba(0,0,0,0.03);
+  border: 1px solid var(--border-light, rgba(0,0,0,0.06));
+  gap: 2px;
+  position: relative;
+  z-index: 0;
+  cursor: default;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, z-index 0s;
+  overflow: visible;
+}
+.ah-cal-cell:not(.empty):hover {
+  transform: scale(1.28);
+  z-index: 10;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+}
+.ah-cal-cell.empty { background: transparent; border-color: transparent; cursor: default; }
+.ah-cal-cell.empty:hover { transform: none; box-shadow: none; }
+.ah-cal-cell.has-1 { background: rgba(200,57,43,0.18); border-color: rgba(200,57,43,0.25); }
+.ah-cal-cell.has-2 { background: rgba(200,57,43,0.38); border-color: rgba(200,57,43,0.45); }
+.ah-cal-cell.has-3 { background: rgba(200,57,43,0.60); border-color: rgba(200,57,43,0.68); }
+.ah-cal-cell.has-many { background: rgba(200,57,43,0.85); border-color: rgba(200,57,43,0.9); }
+.ah-cal-date { font-size: 13px; color: var(--text); line-height: 1; font-weight: 500; }
+.ah-cal-cell.has-3 .ah-cal-date,
+.ah-cal-cell.has-many .ah-cal-date { color: #fff; }
+.ah-cal-count {
+  display: none;
+  font-size: 10px;
+  color: var(--text-muted);
+  line-height: 1;
+  font-family: 'Noto Serif SC', serif;
+  font-weight: 700;
+}
+.ah-cal-cell:not(.empty):hover .ah-cal-count { display: block; }
+.ah-cal-cell.has-1 .ah-cal-count { color: rgba(200,57,43,0.9); }
+.ah-cal-cell.has-2 .ah-cal-count { color: rgba(200,57,43,0.95); }
+.ah-cal-cell.has-3 .ah-cal-count,
+.ah-cal-cell.has-many .ah-cal-count { color: rgba(255,255,255,0.9); }
+.ah-cal-legend {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 12px;
+  justify-content: flex-end;
+  font-size: 10px;
+  color: var(--text-faint);
+  letter-spacing: 0.5px;
+}
+.ah-leg-1 { width: 14px; height: 14px; border-radius: 2px; background: rgba(200,57,43,0.18); border: 1px solid rgba(200,57,43,0.25); }
+.ah-leg-2 { width: 14px; height: 14px; border-radius: 2px; background: rgba(200,57,43,0.38); border: 1px solid rgba(200,57,43,0.45); }
+.ah-leg-3 { width: 14px; height: 14px; border-radius: 2px; background: rgba(200,57,43,0.60); border: 1px solid rgba(200,57,43,0.68); }
+.ah-leg-4 { width: 14px; height: 14px; border-radius: 2px; background: rgba(200,57,43,0.85); border: 1px solid rgba(200,57,43,0.9); }
+
+/* ── 页面切换过渡 ── */
+.page-slot { display: contents; }
+.page-enter-active {
+  transition: opacity 0.32s cubic-bezier(0.22,1,0.36,1), transform 0.32s cubic-bezier(0.22,1,0.36,1);
+}
+.page-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(12px);
+}
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+/* ── 公告横幅过渡 ── */
+.ann-enter-active { transition: opacity 0.25s ease, transform 0.25s ease; }
+.ann-leave-active { transition: opacity 0.2s ease, transform 0.2s ease; }
+.ann-enter-from { opacity: 0; transform: translateY(-8px); }
+.ann-leave-to   { opacity: 0; transform: translateY(-8px); }
+
+/* ── 导航项 hover 增强 ── */
+.nav-icon { transition: transform 0.15s ease; }
+.nav-item:hover .nav-icon { transform: scale(1.15); }
+
+/* ── 统计卡片错落入场 ── */
+.ah-stat-card:nth-child(1) { animation: ahFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.05s both; }
+.ah-stat-card:nth-child(2) { animation: ahFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.12s both; }
+.ah-stat-card:nth-child(3) { animation: ahFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.19s both; }
 </style>

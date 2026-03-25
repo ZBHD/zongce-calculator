@@ -97,21 +97,61 @@ async function handleChangePassword() {
   <div class="login-root">
     <!-- 左侧装饰区 -->
     <div class="login-left">
+      <!-- 网格背景 -->
+      <svg class="grid-bg" xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+        <defs>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#grid)"/>
+      </svg>
+
+      <!-- 红色装饰块 -->
+      <div class="deco-rect deco-rect-1"></div>
+      <div class="deco-rect deco-rect-2"></div>
+
       <div class="left-inner">
-        <div class="brand-mark">综测</div>
-        <h1 class="brand-title">综合测评系统</h1>
+        <!-- Logo -->
+        <div class="brand-logo-wrap">
+          <svg viewBox="0 0 44 44" width="44" height="44" xmlns="http://www.w3.org/2000/svg">
+            <rect width="44" height="44" fill="#C8392B"/>
+            <line x1="12" y1="13" x2="32" y2="13" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="31" y1="13" x2="13" y2="31" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="12" y1="31" x2="32" y2="31" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+            <rect x="25" y="23" width="8" height="8" rx="1.2" fill="none" stroke="#fff" stroke-width="1.8"/>
+            <line x1="29" y1="25.5" x2="29" y2="28.5" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="26.5" y1="27" x2="31.5" y2="27" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>
+          </svg>
+        </div>
+
+        <h1 class="brand-title">综合测评计算器</h1>
         <p class="brand-sub">邯郸学院 · 信息工程学院</p>
-        <div class="deco-line"></div>
-        <p class="brand-desc">学业成绩、思想素质、体美劳育<br/>一站式综测评分与申报管理平台</p>
+
+        <div class="feature-list">
+          <div class="feature-item">
+            <span class="feature-dot"></span>
+            <span>在线申报 · 一站式提交成果材料</span>
+          </div>
+          <div class="feature-item">
+            <span class="feature-dot"></span>
+            <span>实时计算 · 自动核算综测总分</span>
+          </div>
+          <div class="feature-item">
+            <span class="feature-dot"></span>
+            <span>冲刺模拟 · 预估综测排名目标</span>
+          </div>
+        </div>
       </div>
-      <div class="year-badge">2026 · v0.0.1</div>
+
+      <div class="year-badge">2026 · v0.0.6</div>
     </div>
 
     <!-- 右侧登录区 -->
     <div class="login-right">
       <div class="login-box">
         <div class="login-header">
-          <span class="login-label">学生登录</span>
+          <span class="login-label">账号登录</span>
           <div class="login-divider"></div>
         </div>
 
@@ -191,178 +231,222 @@ async function handleChangePassword() {
   font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
-/* 左侧 */
+/* ── 左侧 ── */
 .login-left {
-  width: 42%;
-  background: #1A1A1A;
+  width: 44%;
+  background: #111111;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 60px 56px;
+  padding: 56px 60px;
   position: relative;
   overflow: hidden;
 }
-.login-left::before {
-  content: '';
+
+.grid-bg {
   position: absolute;
-  top: -120px;
-  right: -80px;
-  width: 360px;
-  height: 360px;
-  border-radius: 50%;
-  border: 1px solid rgba(200,57,43,0.15);
+  inset: 0;
+  pointer-events: none;
 }
-.login-left::after {
-  content: '';
+
+.deco-rect {
   position: absolute;
-  bottom: 60px;
-  left: -60px;
-  width: 240px;
-  height: 240px;
-  border-radius: 50%;
-  border: 1px solid rgba(200,57,43,0.1);
+  pointer-events: none;
 }
-.left-inner { position: relative; z-index: 1; }
-.brand-mark {
-  font-family: 'Noto Serif SC', serif;
-  font-size: 13px;
-  letter-spacing: 6px;
-  color: #C8392B;
-  text-transform: uppercase;
-  margin-bottom: 28px;
+.deco-rect-1 {
+  width: 3px;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  background: linear-gradient(to bottom, transparent, #C8392B 30%, #C8392B 70%, transparent);
+  opacity: 0.6;
 }
+.deco-rect-2 {
+  width: 80px;
+  height: 80px;
+  border: 1px solid rgba(200,57,43,0.2);
+  bottom: 120px;
+  right: 60px;
+  transform: rotate(15deg);
+}
+
+.left-inner {
+  position: relative;
+  z-index: 1;
+  animation: fadeUp 0.6s ease both;
+}
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.brand-logo-wrap {
+  margin-bottom: 32px;
+}
+
 .brand-title {
   font-family: 'Noto Serif SC', serif;
-  font-size: 38px;
+  font-size: 32px;
   font-weight: 700;
   color: #FAFAF8;
-  line-height: 1.2;
-  letter-spacing: 2px;
-  margin-bottom: 12px;
+  line-height: 1.25;
+  letter-spacing: 3px;
+  margin-bottom: 10px;
 }
+
 .brand-sub {
+  font-size: 12px;
+  color: rgba(250,250,248,0.35);
+  letter-spacing: 3px;
+  margin-bottom: 48px;
+}
+
+.feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.feature-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   font-size: 13px;
-  color: rgba(250,250,248,0.4);
-  letter-spacing: 2px;
-  margin-bottom: 40px;
-}
-.deco-line {
-  width: 40px;
-  height: 1px;
-  background: #C8392B;
-  margin-bottom: 28px;
-}
-.brand-desc {
-  font-size: 14px;
-  color: rgba(250,250,248,0.55);
-  line-height: 2;
+  color: rgba(250,250,248,0.5);
   letter-spacing: 0.5px;
+  animation: fadeUp 0.6s ease both;
 }
+.feature-item:nth-child(1) { animation-delay: 0.1s; }
+.feature-item:nth-child(2) { animation-delay: 0.2s; }
+.feature-item:nth-child(3) { animation-delay: 0.3s; }
+.feature-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #C8392B;
+  flex-shrink: 0;
+}
+
 .year-badge {
   position: relative;
   z-index: 1;
   font-family: 'Noto Serif SC', serif;
-  font-size: 12px;
-  font-weight: 400;
-  color: rgba(250,250,248,0.38);
-  letter-spacing: 4px;
-  text-transform: uppercase;
+  font-size: 11px;
+  color: rgba(250,250,248,0.22);
+  letter-spacing: 3px;
 }
 
-/* 右侧 */
+/* ── 右侧 ── */
 .login-right {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 60px 40px;
+  padding: 60px 48px;
+  background: var(--bg);
+  animation: fadeIn 0.5s ease 0.15s both;
 }
-.login-box { width: 100%; max-width: 360px; }
-.login-header { margin-bottom: 40px; }
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.login-box {
+  width: 100%;
+  max-width: 360px;
+}
+
+.login-header {
+  margin-bottom: 40px;
+}
 .login-label {
   font-family: 'Noto Serif SC', serif;
-  font-size: 22px;
+  font-size: 26px;
   font-weight: 700;
   color: var(--text);
+  letter-spacing: 2px;
   display: block;
   margin-bottom: 16px;
 }
 .login-divider {
-  width: 100%;
-  height: 1px;
-  background: var(--border);
+  height: 2px;
+  width: 32px;
+  background: #C8392B;
 }
 
-/* 字段 */
-.field-group { margin-bottom: 24px; }
+.field-group {
+  margin-bottom: 24px;
+}
 .field-label {
   display: block;
-  font-size: 11px;
-  letter-spacing: 2px;
-  color: var(--text-muted);
-  margin-bottom: 8px;
+  font-size: 10px;
+  letter-spacing: 3px;
   text-transform: uppercase;
+  color: var(--text-muted, #999);
+  margin-bottom: 8px;
 }
 .field-input {
   width: 100%;
-  border: none;
-  border-bottom: 1px solid var(--border);
+  padding: 12px 0;
   background: transparent;
-  padding: 10px 0;
+  border: none;
+  border-bottom: 1px solid var(--border, #E0E0DC);
   font-size: 15px;
   color: var(--text);
+  font-family: inherit;
   outline: none;
   transition: border-color 0.2s;
-  font-family: inherit;
+  border-radius: 0;
 }
-.field-input::placeholder { color: var(--text-faint); }
-.field-input:focus { border-bottom-color: var(--text); }
+.field-input::placeholder { color: var(--text-faint, #BEBEBB); font-size: 13px; }
+.field-input:focus { border-bottom-color: #C8392B; }
 
-/* 按钮 */
 .login-btn {
   width: 100%;
+  margin-top: 40px;
   padding: 14px;
-  background: var(--text);
-  color: var(--bg);
+  background: #C8392B;
+  color: #fff;
   border: none;
-  font-size: 13px;
-  letter-spacing: 4px;
+  font-family: 'Noto Serif SC', serif;
+  font-size: 15px;
+  letter-spacing: 6px;
   cursor: pointer;
-  margin-top: 8px;
   transition: background 0.2s, transform 0.1s;
-  font-family: inherit;
 }
-.login-btn:hover:not(:disabled) { background: #C8392B; }
-.login-btn:active:not(:disabled) { transform: scale(0.99); }
+.login-btn:hover:not(:disabled) { background: #a82e24; transform: translateY(-1px); }
+.login-btn:active:not(:disabled) { transform: translateY(0); }
 .login-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-loading { display: inline-block; animation: pulse 1s infinite; }
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
 }
+
 .login-hint {
   margin-top: 16px;
   font-size: 11px;
-  color: #BEBEBB;
+  color: var(--text-faint, #BEBEBB);
   text-align: center;
   letter-spacing: 0.5px;
 }
 
-/* 弹窗 */
+/* ── 弹窗 ── */
 .modal-mask {
   position: fixed;
   inset: 0;
-  background: rgba(26,26,26,0.6);
+  background: rgba(0,0,0,0.55);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(6px);
 }
 .modal-box {
   background: var(--bg);
-  width: 420px;
-  padding: 48px;
+  width: 440px;
+  padding: 52px;
+  border-left: 3px solid #C8392B;
+  animation: fadeUp 0.25s ease;
 }
 .modal-title {
   font-family: 'Noto Serif SC', serif;
@@ -373,9 +457,9 @@ async function handleChangePassword() {
 }
 .modal-desc {
   font-size: 13px;
-  color: var(--text-muted);
-  line-height: 1.7;
-  margin-bottom: 32px;
+  color: var(--text-muted, #999);
+  line-height: 1.8;
+  margin-bottom: 36px;
 }
 
 @media (max-width: 768px) {

@@ -119,6 +119,7 @@ onMounted(loadApps)
   <div class="panel">
     <div class="panel-head">
       <span class="panel-title">我的申请记录</span>
+      <span class="panel-sub">查看申报状态、发起申诉或撤回待审核申请</span>
     </div>
     <div class="divider"></div>
 
@@ -140,7 +141,7 @@ onMounted(loadApps)
             >{{ app.review_remark.slice(0, 50) }}{{ app.review_remark.length > 50 ? '…' : '' }}</span>
             <span
               class="app-status"
-              :style="{ color: statusMap[app.status]?.color }"
+              :class="app.status"
             >{{ statusMap[app.status]?.label }}</span>
             <button class="timeline-btn" @click="openTimeline(app)">时间线</button>
             <button
@@ -235,7 +236,8 @@ onMounted(loadApps)
 * { box-sizing: border-box; }
 
 .panel { padding: 40px 48px; font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
-.panel-head { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+.panel-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 20px; }
+.panel-sub { font-size: 12px; color: var(--text-faint); letter-spacing: 0.5px; }
 .report-btn {
   margin-left: auto;
   background: var(--accent); color: #fff; border: none;
@@ -246,7 +248,7 @@ onMounted(loadApps)
 .report-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .panel-title {
   font-family: 'Noto Serif SC', serif;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--text);
 }
@@ -267,7 +269,15 @@ onMounted(loadApps)
 }
 .app-right { display: flex; align-items: center; gap: 10px; }
 .app-name { font-size: 15px; color: var(--text); font-weight: 500; }
-.app-status { font-size: 13px; font-weight: 600; }
+.app-status { font-size: 11px; font-weight: 600; padding: 2px 8px; letter-spacing: 0.5px; border-radius: 2px; flex-shrink: 0; }
+.app-status.pending   { color: #92600A; background: #FEF3C7; border: 1px solid #F59E0B; }
+.app-status.approved  { color: #14532D; background: #DCFCE7; border: 1px solid var(--green); }
+.app-status.rejected  { color: #7F1D1D; background: #FEE2E2; border: 1px solid var(--accent); }
+.app-status.appealing { color: #78350F; background: #FFF7ED; border: 1px solid #F59E0B; }
+.dark .app-status.pending   { color: #FCD34D; background: rgba(245,158,11,0.15); border-color: rgba(245,158,11,0.4); }
+.dark .app-status.approved  { color: #86EFAC; background: rgba(76,175,125,0.15); border-color: rgba(76,175,125,0.4); }
+.dark .app-status.rejected  { color: #FCA5A5; background: rgba(224,90,74,0.15); border-color: rgba(224,90,74,0.4); }
+.dark .app-status.appealing { color: #FCD34D; background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.35); }
 .app-meta { font-size: 12px; color: var(--text-muted); display: flex; gap: 0; flex-wrap: wrap; align-items: center; }
 .app-meta span { margin-right: 4px; }
 .app-meta b { color: var(--text); }
@@ -391,4 +401,11 @@ onMounted(loadApps)
 .tl-status-tag.submitted { color: var(--text-muted); border: 1px solid var(--border); }
 .tl-time { font-size: 11px; color: var(--text-faint); margin-left: auto; }
 .tl-remark { font-size: 12px; color: var(--accent); margin-top: 2px; }
-.tl-operator { font-size: 11px; color: var(--text-faint); margin-top: 2px; }</style>
+.tl-operator { font-size: 11px; color: var(--text-faint); margin-top: 2px; }
+
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.panel-head { animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both; }
+.apps-list  { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.08s both; }</style>

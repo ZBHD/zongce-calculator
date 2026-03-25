@@ -247,4 +247,11 @@ function flatParentOptions(nodes, depth = 0) {
 .form-select { padding: 8px 10px; border: 1px solid var(--border, #E0DED8); font-size: 13px; color: var(--text, #1A1A1A); background: var(--bg, #FAFAF8); outline: none; cursor: pointer; }
 .form-textarea { padding: 8px 10px; border: 1px solid var(--border, #E0DED8); font-size: 12px; color: var(--text, #1A1A1A); background: var(--bg, #FAFAF8); outline: none; resize: vertical; font-family: monospace; }
 .form-textarea:focus { border-color: var(--text, #1A1A1A); }
+
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.page-head { animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both; }
+.tree-wrap  { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.08s both; }
 </style>

@@ -45,6 +45,16 @@ const countdownText = computed(() => {
 const GROUPED_CATS = ['学科竞赛（团体）','学科竞赛（个人）','创新创业项目','社会实践','论文发表','专利与科研','政治类竞赛','体育竞赛','文艺竞赛','学生干部']
 const MULTI_SELECT_CATS = ['学科竞赛（团体）','学科竞赛（个人）','创新创业项目','社会实践','政治类竞赛','体育竞赛','文艺竞赛']
 
+// 学生干部子分组定义（每组独立单选，整体上限10分）
+const CADRE_GROUPS = [
+  { key: 'class',   label: '班级干部',     note: '担任多职只计最高分', metricNames: ['班长/团支书','学委','其他班委/宿舍长','课代表/通信员'] },
+  { key: 'union',   label: '学院学生会干部', note: '担任多职只计最高分', metricNames: ['学生会第一负责人','学生会第二/三负责人','学生会部门负责人','学生会干事'] },
+  { key: 'society', label: '学院社团干部',   note: '担任多职只计最高分', metricNames: ['社团第一负责人','社团第二负责人','学院社团干事'] },
+  { key: 'school',  label: '学校干部',      note: '担任多职只计最高分', metricNames: ['学校干部（部长及以上）','学校干部（委员）'] },
+  { key: 'club',    label: '学生社团',      note: '担任多职只计最高分', metricNames: ['学生社团负责人'] },
+]
+function isCadreCat(l2) { return l2.name === '学生干部' }
+
 function isGrouped(l2) { return GROUPED_CATS.includes(l2.name) }
 function isMultiSelect(l2) { return MULTI_SELECT_CATS.includes(l2.name) }
 
@@ -68,9 +78,13 @@ onMounted(async () => {
     for (const l1 of data.data)
       for (const l2 of l1.children) {
         if (isGrouped(l2)) {
-          groupState.value[l2.id] = isMultiSelect(l2)
-            ? { expanded: false, selectedIds: [] }
-            : { expanded: false, selectedId: null }
+          if (isCadreCat(l2)) {
+            groupState.value[l2.id] = { expanded: false, cadreSelected: {} }  // cadreSelected: { [groupKey]: metricId }
+          } else {
+            groupState.value[l2.id] = isMultiSelect(l2)
+              ? { expanded: false, selectedIds: [] }
+              : { expanded: false, selectedId: null }
+          }
         }
         for (const m of l2.metrics) {
           if (m.score_type === 'formula') {
@@ -119,12 +133,18 @@ onMounted(async () => {
         if (formState.value[mid]) formState.value[mid].checked = true
         // 恢复 grouped multiSelect 的 selectedIds
         for (const l1 of data.data)
-          for (const l2 of l1.children)
+          for (const l2 of l1.children) {
             if (isGrouped(l2) && isMultiSelect(l2) && l2.metrics.some(m => m.id === mid))
               if (!groupState.value[l2.id].selectedIds.includes(mid))
                 groupState.value[l2.id].selectedIds.push(mid)
-            if (isGrouped(l2) && !isMultiSelect(l2) && l2.metrics && l2.metrics.some(m => m.id === mid))
+            if (isGrouped(l2) && !isMultiSelect(l2) && !isCadreCat(l2) && l2.metrics && l2.metrics.some(m => m.id === mid))
               groupState.value[l2.id].selectedId = mid
+            if (isCadreCat(l2) && l2.metrics && l2.metrics.some(m => m.id === mid)) {
+              const m = l2.metrics.find(x => x.id === mid)
+              const grp = CADRE_GROUPS.find(g => g.metricNames.includes(m?.name))
+              if (grp) groupState.value[l2.id].cadreSelected[grp.key] = mid
+            }
+          }
       }
     }
     // 恢复草稿
@@ -161,6 +181,19 @@ onUnmounted(() => { if (countdownTimer) clearInterval(countdownTimer) })
 function toggleGroup(l2) {
   const s = groupState.value[l2.id]
   s.expanded = !s.expanded
+}
+
+function toggleCadreGroup(l2, groupKey) {
+  const s = groupState.value[l2.id]
+  if (!s.cadreExpanded) s.cadreExpanded = {}
+  s.cadreExpanded[groupKey] = !s.cadreExpanded[groupKey]
+}
+
+function selectCadreItem(l2, groupKey, metricId) {
+  if (approvedMetricIds.value.has(metricId)) return
+  const s = groupState.value[l2.id]
+  if (!s.cadreSelected) s.cadreSelected = {}
+  s.cadreSelected[groupKey] = s.cadreSelected[groupKey] === metricId ? null : metricId
 }
 
 function selectGroupItem(l2, metricId) {
@@ -294,6 +327,17 @@ async function handleSubmit() {
             }
             selected.push({ metric_id: m.id, score_claimed: parseFloat(m.score_value) * count, attachment_urls: s.uploadUrls, extra_data: { metric_name: m.name, count, score_each: parseFloat(m.score_value) } })
           }
+        } else if (isCadreCat(l2)) {
+          // 学生干部：每个子分组独立单选，收集所有子分组已选项
+          for (const grp of CADRE_GROUPS) {
+            const mid = gs.cadreSelected?.[grp.key]
+            if (!mid) continue
+            if (approvedMetricIds.value.has(mid)) continue
+            if (submittedMetricIds.value.has(mid)) continue
+            const m = l2.metrics.find(x => x.id === mid)
+            if (!m) continue
+            selected.push({ metric_id: m.id, score_claimed: parseFloat(m.score_value), attachment_urls: [], extra_data: { metric_name: m.name, cadre_group: grp.label } })
+          }
         } else {
           // 单选
           if (!gs.selectedId) continue
@@ -312,6 +356,7 @@ async function handleSubmit() {
           const s = formState.value[m.id]
           if (m.score_type === 'formula') {
             if (approvedMetricIds.value.has(m.id)) continue  // 已审核通过跳过
+            if (submittedMetricIds.value.has(m.id)) continue  // 已提交待审核跳过
             const avg = parseFloat(s.avgInput)
             if (isNaN(avg) || avg < 0 || avg > 100) {
               ElMessage.warning(`「${m.name}」请输入 0–100 之间的有效分数`)
@@ -346,9 +391,10 @@ async function handleSubmit() {
   submitting.value = true
   try {
     const headers = { Authorization: `Bearer ${token}` }
-    // 自动撤回所有 pending 申请（将被本次提交覆盖）
+    // 仅撤回本次也选中的同一 metric_id 的 pending 申请（避免覆盖其他已提交项）
+    const selectedMetricIds = new Set(selected.map(x => x.metric_id))
     for (const [metricId, appId] of Object.entries(submittedApps.value)) {
-      if (submittedMetricIds.value.has(Number(metricId))) {
+      if (submittedMetricIds.value.has(Number(metricId)) && selectedMetricIds.has(Number(metricId))) {
         try { await axios.delete(`${API}/applications/${appId}`, { headers }) } catch {}
       }
     }
@@ -391,12 +437,21 @@ async function handleSubmit() {
       const s = formState.value[key]
       s.checked = false; s.uploadUrls = []; s.count = 1
       s.expanded = false; s.selectedKey = null
+      if (!submittedMetricIds.value.has(Number(key))) s.avgInput = ''
     }
     for (const key of Object.keys(groupState.value)) {
       groupState.value[key].expanded = false
       groupState.value[key].selectedId = null
       if (groupState.value[key].selectedIds) {
         groupState.value[key].selectedIds = groupState.value[key].selectedIds.filter(id => approvedMetricIds.value.has(id))
+      }
+      if (groupState.value[key].cadreSelected) {
+        for (const grpKey of Object.keys(groupState.value[key].cadreSelected)) {
+          const mid = groupState.value[key].cadreSelected[grpKey]
+          if (mid && !approvedMetricIds.value.has(mid) && !submittedMetricIds.value.has(mid)) {
+            groupState.value[key].cadreSelected[grpKey] = null
+          }
+        }
       }
     }
   } catch (e) {
@@ -410,7 +465,6 @@ async function handleSubmit() {
 <template>
   <div class="sub-wrap">
     <div class="sub-head">
-      <button class="back-btn" @click="emit('back')">← 返回</button>
       <div class="sub-title-row">
         <span class="sub-title">综测填报</span>
         <span class="sub-hint">请勾选本学期取得的成果，上传相应证明材料后提交</span>
@@ -434,6 +488,51 @@ async function handleSubmit() {
 
           <!-- 分组折叠（竞赛/项目等多选一）-->
           <template v-if="isGrouped(l2)">
+            <!-- 学生干部：5个子分组各自独立单选 -->
+            <template v-if="isCadreCat(l2)">
+              <div class="cadre-note">上限 10 分；各部分中如担任多个职务，只计分数最高的一项</div>
+              <div v-for="grp in CADRE_GROUPS" :key="grp.key" class="cadre-group">
+                <div
+                  class="metric-row tiered-header"
+                  :class="{ expanded: groupState[l2.id]?.cadreExpanded?.[grp.key], selected: groupState[l2.id]?.cadreSelected?.[grp.key] }"
+                  @click="toggleCadreGroup(l2, grp.key)"
+                >
+                  <div class="metric-expand-icon">{{ groupState[l2.id]?.cadreExpanded?.[grp.key] ? '▾' : '▸' }}</div>
+                  <div class="metric-info">
+                    <span class="metric-name">{{ grp.label }}</span>
+                    <span class="cadre-note-inline">{{ grp.note }}</span>
+                  </div>
+                  <div class="metric-selected-label" v-if="groupState[l2.id]?.cadreSelected?.[grp.key]">
+                    已选：{{ l2.metrics.find(m => m.id === groupState[l2.id].cadreSelected[grp.key])?.name }}
+                    <span class="selected-score">+{{ l2.metrics.find(m => m.id === groupState[l2.id].cadreSelected[grp.key])?.score_value }}</span>
+                  </div>
+                  <div class="approved-tag" v-if="l2.metrics.filter(m => grp.metricNames.includes(m.name)).some(m => approvedMetricIds.has(m.id))">已通过</div>
+                  <div class="submitted-group-tag" v-else-if="l2.metrics.filter(m => grp.metricNames.includes(m.name)).some(m => submittedMetricIds.has(m.id))">审核中</div>
+                  <div class="metric-score" v-else-if="!groupState[l2.id]?.cadreSelected?.[grp.key]" style="color:var(--text-faint);font-size:12px">点击选择</div>
+                </div>
+                <div v-if="groupState[l2.id]?.cadreExpanded?.[grp.key]" class="tiered-panel">
+                  <div
+                    v-for="m in l2.metrics.filter(m => grp.metricNames.includes(m.name))"
+                    :key="m.id"
+                    class="tiered-option"
+                    :class="{ on: groupState[l2.id].cadreSelected?.[grp.key] === m.id, submitted: submittedMetricIds.has(m.id), approved: approvedMetricIds.has(m.id) }"
+                    @click.stop="selectCadreItem(l2, grp.key, m.id)"
+                  >
+                    <div class="radio-dot" :class="{ on: groupState[l2.id].cadreSelected?.[grp.key] === m.id || approvedMetricIds.has(m.id) }"></div>
+                    <span class="opt-label">{{ m.name }}</span>
+                    <span class="opt-score">+{{ m.score_value }}</span>
+                    <span class="approved-tag" v-if="approvedMetricIds.has(m.id)">已通过</span>
+                    <template v-else>
+                      <button v-if="submittedMetricIds.has(m.id)" class="revoke-btn" @click.stop="revokeApp(m.id)">撤回</button>
+                      <span v-if="submittedMetricIds.has(m.id)" class="submitted-dot">●</span>
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <!-- 普通分组（竞赛/项目等）-->
+            <template v-else>
             <div
               class="metric-row tiered-header"
               :class="{ expanded: groupState[l2.id]?.expanded, selected: groupState[l2.id]?.selectedId }"
@@ -521,6 +620,7 @@ async function handleSubmit() {
                 </div>
               </div>
             </div>
+            </template><!-- end 普通分组 -->
           </template>
 
           <!-- 普通指标逐条展示 -->
@@ -657,7 +757,7 @@ async function handleSubmit() {
                 </div>
                 <div class="metric-count" v-else></div>
 
-                <div class="metric-upload" v-if="formState[m.id]?.checked">
+                <div class="metric-upload" v-if="formState[m.id]?.checked && m.requires_proof">
                   <el-upload
                     :show-file-list="false"
                     :before-upload="() => false"
@@ -702,10 +802,8 @@ async function handleSubmit() {
 
 .sub-wrap { padding: 40px 48px; font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
 .sub-head { display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; }
-.back-btn { background: none; border: none; color: var(--text-muted); font-size: 12px; cursor: pointer; padding: 0; letter-spacing: 1px; transition: color 0.15s; font-family: inherit; }
-.back-btn:hover { color: var(--text); }
 .sub-title-row { display: flex; align-items: baseline; gap: 16px; }
-.sub-title { font-family: 'Noto Serif SC', serif; font-size: 22px; font-weight: 700; color: var(--text); }
+.sub-title { font-family: 'Noto Serif SC', serif; font-size: 24px; font-weight: 700; color: var(--text); }
 .sub-hint { font-size: 12px; color: var(--text-faint); letter-spacing: 0.5px; }
 .deadline-bar { font-size: 12px; color: var(--green); letter-spacing: 0.5px; margin-top: 4px; }
 .deadline-bar.passed { color: var(--accent); font-weight: 600; }
@@ -720,7 +818,7 @@ async function handleSubmit() {
 
 .metric-row { display: flex; align-items: center; gap: 14px; padding: 12px; border-bottom: 1px solid var(--border-light); transition: background 0.12s; }
 .metric-row:hover { background: var(--bg-hover); }
-.metric-row.checked { background: var(--bg-hover); }
+.metric-row.checked { background: var(--bg-hover); border-left: 2px solid var(--accent); padding-left: 10px; }
 .metric-row:last-child { border-bottom: none; }
 
 /* tiered 行头 */
@@ -736,16 +834,16 @@ async function handleSubmit() {
 .tiered-option { display: flex; align-items: center; gap: 10px; padding: 8px 8px; cursor: pointer; border-radius: 2px; transition: background 0.1s; }
 .tiered-option:hover { background: var(--bg-hover); }
 .tiered-option.on { background: var(--bg-hover); }
-.radio-dot { width: 14px; height: 14px; border: 1px solid var(--border); border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; transition: all 0.15s; }
-.radio-dot.on { border-color: var(--text); background: var(--text); box-shadow: inset 0 0 0 3px var(--bg-sub); }
+.radio-dot { width: 14px; height: 14px; border: 1.5px solid var(--text-muted); border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; transition: all 0.15s; background: var(--bg); }
+.radio-dot.on { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--bg); }
 .opt-label { flex: 1; font-size: 13px; color: var(--text-sub); }
 .opt-score { font-size: 13px; font-weight: 700; color: var(--green); min-width: 40px; text-align: right; }
 .opt-score.deduct { color: var(--accent); }
 .tiered-upload { padding: 10px 8px 4px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border-top: 1px dashed var(--border); margin-top: 8px; }
 
 .metric-check { flex-shrink: 0; cursor: pointer; }
-.check-box { width: 16px; height: 16px; border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; transition: background 0.15s, border-color 0.15s; }
-.check-box.on { background: var(--text); border-color: var(--text); }
+.check-box { width: 16px; height: 16px; border: 1.5px solid var(--text-muted); background: var(--bg); display: flex; align-items: center; justify-content: center; transition: background 0.15s, border-color 0.15s; }
+.check-box.on { background: var(--accent); border-color: var(--accent); }
 .metric-info { flex: 1; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
 .metric-name { font-size: 14px; color: var(--text); }
 .name-cap { font-size: 12px; color: var(--text-muted); font-weight: 400; margin-left: 4px; }
@@ -802,4 +900,15 @@ async function handleSubmit() {
 .revoke-btn { background: none; border: 1px solid rgba(200,57,43,0.4); color: var(--accent); font-size: 10px; padding: 2px 7px; cursor: pointer; letter-spacing: 0.5px; flex-shrink: 0; transition: all 0.15s; }
 .revoke-btn:hover { background: var(--accent); color: var(--bg); }
 .tiered-option.submitted { opacity: 0.6; }
+.cadre-group { margin-bottom: 4px; }
+.cadre-note { font-size: 11px; color: var(--text-muted); padding: 4px 0 6px 2px; letter-spacing: 0.3px; }
+.cadre-note-inline { font-size: 10px; color: var(--text-faint); margin-left: 6px; }
+
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.sub-head   { animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both; }
+.sub-body   { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.08s both; }
+.submit-bar { animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) 0.18s both; }
 </style>

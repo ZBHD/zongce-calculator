@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, inject, watch } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -12,7 +12,9 @@ const axiosAuth = axios.create({
   headers: { Authorization: `Bearer ${token}` },
 })
 
-const activeTab = ref('pending')
+const auditInitTab = inject('auditInitTab', ref('pending'))
+const activeTab = ref(auditInitTab.value)
+watch(auditInitTab, v => { activeTab.value = v })
 const pendingList = ref([])
 const reviewedList = ref([])
 const appealingList = ref([])
@@ -729,4 +731,12 @@ async function postAnnouncement() {
   font-family: inherit; letter-spacing: 1px; transition: background 0.15s;
 }
 .ann-submit-btn:hover:not(:disabled) { background: #d97706; }
-.ann-submit-btn:disabled { opacity: 0.4; cursor: not-allowed; }</style>
+.ann-submit-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.audit-head { animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both; }
+.audit-tabs { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.06s both; }
+.audit-list { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.12s both; }</style>

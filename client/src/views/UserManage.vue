@@ -295,4 +295,12 @@ const ROLE_MAP = { admin: '管理员', class_committee: '班委', student: '学�
 .result-skip { color: var(--text-muted, #888); margin-bottom: 4px; }
 .err-title { color: var(--accent, #C8392B); font-size: 12px; margin-top: 6px; }
 .err-item { font-size: 12px; color: var(--text-muted, #888); line-height: 1.8; }
+
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.page-head  { animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both; }
+.table-wrap { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.08s both; }
+.pagination { animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) 0.15s both; }
 </style>

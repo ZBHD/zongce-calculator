@@ -1,0 +1,123 @@
+name: Deploy Zongce Calculator
+
+on:
+  push:
+    branches:
+      - master
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci
+
+      - name: Build client
+        working-directory: client
+        run: npm run build
+
+      - name: Setup server environment
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          password: ${{ secrets.SERVER_PASSWORD }}
+          script: |
+            # 安装 MySQL
+            if ! command -v mysql &> /dev/null; then
+              apt-get update -q
+              apt-get install -y -q mysql-server
+              systemctl enable mysql
+              systemctl start mysql
+              mysql -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${{ secrets.DB_PASSWORD }}'; FLUSH PRIVILEGES;"
+            fi
+            # 安装 Node.js
+            if ! command -v node &> /dev/null; then
+              curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+              apt-get install -y nodejs
+            fi
+            # 安装 PM2
+            if ! command -v pm2 &> /dev/null; then
+              npm install -g pm2
+            fi
+            # 创建目录
+            mkdir -p /www/wwwroot/zongce/client
+            mkdir -p /www/wwwroot/zongce/server
+            mkdir -p /www/wwwroot/zongce/server/uploads
+
+      - name: Deploy client files
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          password: ${{ secrets.SERVER_PASSWORD }}
+          source: 'client/dist/*'
+          target: '/www/wwwroot/zongce/client'
+          strip_components: 2
+
+      - name: Deploy server files
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          password: ${{ secrets.SERVER_PASSWORD }}
+          source: 'server/src,server/package.json,server/package-lock.json,server/init.sql'
+          target: '/www/wwwroot/zongce/server'
+          strip_components: 1
+
+      - name: Start server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          password: ${{ secrets.SERVER_PASSWORD }}
+          script: |
+            cd /www/wwwroot/zongce/server
+            # 写入 .env
+            cat > .env << EOF
+            PORT=3000
+            DB_HOST=localhost
+            DB_PORT=3306
+            DB_USER=root
+            DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+            DB_NAME=zongce_db
+            JWT_SECRET=${{ secrets.JWT_SECRET }}
+            EOF
+            # 初始化数据库（首次）
+            mysql -u root -p"${{ secrets.DB_PASSWORD }}" < init.sql 2>/dev/null || true
+            # 安装依赖
+            npm ci --omit=dev
+            # 重启服务
+            pm2 restart zongce-server 2>/dev/null || pm2 start src/index.js --name zongce-server
+            pm2 save
+            # 配置 Nginx
+            cat > /etc/nginx/sites-available/zongce << 'NGINXEOF'
+            location /project/zongce/ {
+                alias /www/wwwroot/zongce/client/;
+                index index.html;
+                try_files $uri $uri/ /project/zongce/index.html;
+            }
+            location /project/zongce/api/ {
+                proxy_pass http://localhost:3000/api/;
+                proxy_http_version 1.1;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+            }
+            NGINXEOF
+            # 合并到主 nginx 配置
+            if ! grep -q 'project/zongce' /etc/nginx/sites-available/personal_website; then
+              sed -i 's|location / {|include /etc/nginx/sites-available/zongce;\n    location / {|' /etc/nginx/sites-available/personal_website
+            fi
+            nginx -t && nginx -s reload

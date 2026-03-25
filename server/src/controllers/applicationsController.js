@@ -244,11 +244,12 @@ async function batchReview(req, res) {
     const reviewer_id = req.user.id;
     let updated = 0;
     for (const id of ids) {
-      const [rows] = await pool.query('SELECT status FROM applications WHERE id=?', [id]);
+      const [rows] = await pool.query('SELECT status, score_claimed FROM applications WHERE id=?', [id]);
       if (!rows.length || rows[0].status !== 'pending') continue;
+      const scoreApproved = action === 'approved' ? rows[0].score_claimed : null;
       await pool.query(
-        'UPDATE applications SET status=?, review_remark=?, reviewer_id=?, reviewed_at=NOW() WHERE id=?',
-        [action, comment || null, reviewer_id, id]
+        'UPDATE applications SET status=?, score_approved=?, review_remark=?, reviewer_id=?, reviewed_at=NOW() WHERE id=?',
+        [action, scoreApproved, comment || null, reviewer_id, id]
       );
       await pool.query(
         'INSERT INTO application_logs (application_id, status, comment, operator_id) VALUES (?, ?, ?, ?)',
