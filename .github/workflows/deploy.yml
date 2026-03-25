@@ -104,18 +104,21 @@ jobs:
             pm2 save
             # 配置 Nginx
             cat > /etc/nginx/sites-available/zongce << 'NGINXEOF'
-            location /project/zongce/ {
-                alias /www/wwwroot/zongce/client/;
-                index index.html;
-                try_files $uri $uri/ /project/zongce/index.html;
-            }
-            location /project/zongce/api/ {
-                proxy_pass http://localhost:3000/api/;
-                proxy_http_version 1.1;
-                proxy_set_header Host $host;
-                proxy_set_header X-Real-IP $remote_addr;
-            }
-            NGINXEOF
+location /project/zongce/ {
+    alias /www/wwwroot/zongce/client/;
+    index index.html;
+    try_files $uri $uri/ @zongce_fallback;
+}
+location @zongce_fallback {
+    rewrite ^ /project/zongce/index.html last;
+}
+location /project/zongce/api/ {
+    proxy_pass http://localhost:3000/api/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+}
+NGINXEOF
             # 合并到主 nginx 配置
             if ! grep -q 'project/zongce' /etc/nginx/sites-available/personal_website; then
               sed -i 's|location / {|include /etc/nginx/sites-available/zongce;\n    location / {|' /etc/nginx/sites-available/personal_website
