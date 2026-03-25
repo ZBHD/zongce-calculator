@@ -120,11 +120,18 @@ pm2 restart zongce-server --update-env
 ## v0.0.9
 ## 2026-03-25 23:59:29
 
-**文件**：`client/src/views/Home.vue`、`client/src/views/Audit.vue`
+**文件**：`client/src/views/Home.vue`、`client/src/views/Audit.vue`、`client/src/views/SemesterManage.vue`、`client/src/style.css`、`client/index.html`、`client/public/favicon.svg`
 **改动**：
-1. 管理员首页（admin-home）重制：三列等宽卡片布局，统计卡片放大数字（36px）、彩色标签+进度条，删除最近登录模块，日历和公告列表均用圆角阴影卡片包裹，背景改为浅灰底面；公告列表 `min-height: 320px` 保证等高
+1. 管理员首页（admin-home）重制：三列等宽卡片布局，统计卡片放大数字（36px）、彩色标签+进度条，删除最近登录模块，日历和公告列表均用圆角阴影卡片包裹；公告列表 `min-height: 320px` 保证等高
 2. 学期管理（SemesterManage.vue）重制：卡片式列表、左侧彩色状态条、已过期状态标注、统计卡片改为显示已过期数量
-3. 审核管理（Audit.vue）删除「发布公告」按钮和弹窗（功能已移至管理员首页），顶部操作按钮重做为 `hact-btn` 样式（圆角6px、导出深色实心、刷新轻描边）
-**解决**：界面视觉升级，功能保持不变
+3. 审核管理（Audit.vue）删除「发布公告」按钮和弹窗（功能已移至管理员首页），顶部操作按钮重做为白底描边风格（`hact-btn`），暗色模式自动适配
+4. 全站暗色模式修复：`--bg-subtle` 变量补充到 `style.css`，修复管理员首页暗色下背景显示白色的问题
+5. 管理员首页背景统一为 `var(--bg)`，与其他页面一致
+6. 三列布局加入 `pageFadeUp` 错落动效（banner 0.38s → 左列 0.05s → 中列 0.12s → 右列 0.19s）
+7. 评分标准（standards）折叠区块加入 `<Transition>` 平滑展开/收起动效（max-height + opacity）
+8. 学期管理弹窗加入 `pageFadeUp` 入场动效，overlay 加 backdrop-filter blur
+9. 学期管理暗色模式：状态徽章、统计卡片颜色适配
+9. 浏览器标题改为「大学生综测计算器」，favicon 替换为项目计算器图标（圆形），侧边栏 logo 方形背景改为圆形，品牌名同步更新
+**解决**：界面视觉升级，动效体验提升，暗色模式全面修复
 
 ---

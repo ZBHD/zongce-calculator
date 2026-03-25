@@ -320,7 +320,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
       <div class="sidebar-brand">
         <div class="brand-logo">
           <svg viewBox="0 0 38 38" width="38" height="38" xmlns="http://www.w3.org/2000/svg">
-            <rect width="38" height="38" fill="#C8392B"/>
+            <circle cx="19" cy="19" r="19" fill="#C8392B"/>
             <!-- 上横 -->
             <line x1="10" y1="11" x2="28" y2="11" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
             <!-- 斜线 -->
@@ -334,7 +334,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
           </svg>
         </div>
         <div class="brand-text">
-          <span class="brand-zh">综合测评计算器</span>
+          <span class="brand-zh">大学生综测计算器</span>
           <span class="brand-en">Zongce Calculator</span>
         </div>
       </div>
@@ -722,6 +722,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
               <div class="std-l1">学习成绩（60分）</div>
               <span class="std-section-toggle" :class="{ open: stdOpen.academic }">▾</span>
             </div>
+            <Transition name="std-body">
             <div class="std-section-body" v-show="stdOpen.academic">
             <div class="std-l2">专业成绩（50分）</div>
             <p class="std-p">所有必修课平均分 × 50%（不含公共选修课）</p>
@@ -753,6 +754,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
               </tbody>
             </table>
             </div>
+            </Transition>
           </section>
 
           <section class="std-section">
@@ -760,6 +762,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
               <div class="std-l1">思想道德素质（25分）</div>
               <span class="std-section-toggle" :class="{ open: stdOpen.moral }">▾</span>
             </div>
+            <Transition name="std-body">
             <div class="std-section-body" v-show="stdOpen.moral">
             <div class="std-l2">基础分（8分）</div>
             <p class="std-p">满足6项基本行为规范得满分8分</p>
@@ -783,6 +786,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
               </tbody>
             </table>
             </div>
+            </Transition>
           </section>
 
           <section class="std-section">
@@ -790,6 +794,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
               <div class="std-l1">体美劳素质（15分）</div>
               <span class="std-section-toggle" :class="{ open: stdOpen.physical }">▾</span>
             </div>
+            <Transition name="std-body">
             <div class="std-section-body" v-show="stdOpen.physical">
             <div class="std-l2">实践分（15分）各项上限</div>
             <table class="std-table">
@@ -807,6 +812,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
               </tbody>
             </table>
             </div>
+            </Transition>
           </section>
 
           <section class="std-section">
@@ -814,6 +820,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
               <div class="std-l1">重要说明</div>
               <span class="std-section-toggle" :class="{ open: stdOpen.notes }">▾</span>
             </div>
+            <Transition name="std-body">
             <div class="std-section-body" v-show="stdOpen.notes">
             <ul class="std-list">
               <li>团体竞赛仅排名前7名成员计分，其余成员不计分</li>
@@ -826,6 +833,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
               <li>所有申报项目均需提供相应证明材料（证书、获奖证明等），审核通过后方可计分</li>
             </ul>
             </div>
+            </Transition>
           </section>
         </div>
       </div>
@@ -870,10 +878,12 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   width: 38px;
   height: 38px;
   background: #C8392B;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
 }
 .brand-text { display: flex; flex-direction: column; gap: 2px; }
 .brand-zh {
@@ -1277,8 +1287,12 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   max-width: 900px;
   margin: 0 auto;
   padding: 56px 48px;
+  animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
 }
-.std-head { margin-bottom: 8px; }
+.std-head {
+  margin-bottom: 8px;
+  animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.06s both;
+}
 .std-title {
   font-family: 'Noto Serif SC', serif;
   font-size: 28px;
@@ -1331,7 +1345,14 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   transition: transform 0.2s;
 }
 .std-section-toggle.open { transform: rotate(180deg); }
-.std-section-body { padding: 20px; }
+.std-section-body {
+  padding: 20px;
+  overflow: hidden;
+}
+.std-body-enter-active { transition: max-height 0.28s cubic-bezier(0.22,1,0.36,1), opacity 0.2s ease; }
+.std-body-leave-active { transition: max-height 0.22s cubic-bezier(0.22,1,0.36,1), opacity 0.15s ease; }
+.std-body-enter-from, .std-body-leave-to { max-height: 0 !important; opacity: 0; }
+.std-body-enter-to, .std-body-leave-from { max-height: 2000px; opacity: 1; }
 .std-l2 { font-size: 12px; font-weight: 600; color: var(--text-sub); margin: 16px 0 8px; letter-spacing: 0.5px; text-transform: uppercase; }
 .std-l2:first-child { margin-top: 0; }
 .std-p { font-size: 13px; color: var(--text-sub); line-height: 1.8; margin-bottom: 10px; }
@@ -1697,13 +1718,14 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   flex-direction: column;
   overflow: hidden;
   padding: 0;
-  background: var(--bg-subtle, #F5F4F0);
+  background: var(--bg);
 }
 .admin-home .ah-banner {
   padding: 24px 28px 16px;
   flex-shrink: 0;
   background: var(--bg, #FAFAF8);
   border-bottom: 1px solid var(--border);
+  animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
 }
 .ah-main {
   display: grid;
@@ -1717,7 +1739,11 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+  animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) both;
 }
+.ah-col:nth-child(1) { animation-delay: 0.05s; }
+.ah-col:nth-child(2) { animation-delay: 0.12s; }
+.ah-col:nth-child(3) { animation-delay: 0.19s; }
 
 /* 通用区块标签 */
 .ah-section-label {

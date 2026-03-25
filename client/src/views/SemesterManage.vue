@@ -476,13 +476,15 @@ async function archiveSemester(row) {
   align-items: center;
   justify-content: center;
   z-index: 1000;
+  backdrop-filter: blur(4px);
   animation: pageFadeUp 0.2s cubic-bezier(0.22,1,0.36,1) both;
 }
 .sm-modal {
   background: var(--bg, #FAFAF8);
   width: 460px;
   border: 1px solid var(--border, #E0DED8);
-  box-shadow: 0 20px 60px rgba(0,0,0,0.15);
+  box-shadow: 0 20px 60px rgba(0,0,0,0.18);
+  animation: pageFadeUp 0.28s cubic-bezier(0.22,1,0.36,1) 0.04s both;
 }
 .sm-modal-head {
   display: flex;
@@ -566,4 +568,9 @@ async function archiveSemester(row) {
 
 /* dark mode */
 :root.dark .sm-page { --bg-subtle: #1e1e1c; }
+:root.dark .badge-active  { background: rgba(46,125,50,0.25); color: #66bb6a; }
+:root.dark .badge-archived { background: rgba(158,158,158,0.15); color: #9E9E9E; }
+:root.dark .badge-expired  { background: rgba(230,81,0,0.2); color: #ff8a65; }
+:root.dark .badge-normal   { background: rgba(21,101,192,0.2); color: #64b5f6; }
+:root.dark .sm-stat-card   { background: var(--bg-sub, #1e1e1c); border-color: var(--border, #2a2a28); }
 </style>

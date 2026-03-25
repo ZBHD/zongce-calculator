@@ -7,6 +7,7 @@
 :root {
   --bg: #FAFAF8;
   --bg-sub: #F5F5F2;
+  --bg-subtle: #F5F4F0;
   --bg-hover: #F0F0EC;
   --text: #1A1A1A;
   --text-sub: #555;
@@ -25,6 +26,7 @@
 .dark {
   --bg: #141414;
   --bg-sub: #1E1E1E;
+  --bg-subtle: #1A1A18;
   --bg-hover: #272727;
   --text: #EBEBEB;
   --text-sub: #AAAAAA;

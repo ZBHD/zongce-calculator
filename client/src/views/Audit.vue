@@ -516,12 +516,12 @@ async function postAnnouncement() {
   white-space: nowrap;
 }
 .hact-export {
-  background: var(--text);
-  color: var(--bg);
-  border: none;
+  background: #fff;
+  color: #1A1A1A;
+  border: 1px solid #E0DED8;
 }
-.hact-export:hover:not(:disabled) { opacity: 0.82; transform: translateY(-1px); box-shadow: 0 3px 10px rgba(0,0,0,0.15); }
-.hact-export.done { background: var(--green); }
+.hact-export:hover:not(:disabled) { background: #F5F4F0; transform: translateY(-1px); box-shadow: 0 3px 10px rgba(0,0,0,0.08); }
+.hact-export.done { background: #fff; color: #2E7D52; border-color: rgba(46,125,82,0.4); }
 .hact-export:disabled { opacity: 0.45; cursor: not-allowed; transform: none; box-shadow: none; }
 .hact-refresh {
   background: none;
@@ -713,4 +713,13 @@ async function postAnnouncement() {
 }
 .audit-head { animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both; }
 .audit-tabs { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.06s both; }
-.audit-list { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.12s both; }</style>
+.audit-list { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.12s both; }
+
+/* dark mode */
+:root.dark .hact-export {
+  background: #2a2a28;
+  color: var(--text);
+  border-color: var(--border);
+}
+:root.dark .hact-export:hover:not(:disabled) { background: #333331; }
+:root.dark .hact-export.done { background: #2a2a28; color: #66bb6a; border-color: rgba(102,187,106,0.4); }</style>
