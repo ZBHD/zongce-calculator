@@ -28,7 +28,7 @@ jobs:
         working-directory: client
         run: npm run build
 
-      - name: Setup server environment
+      - name: Setup MySQL and PM2
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SERVER_HOST }}
@@ -36,26 +36,24 @@ jobs:
           password: ${{ secrets.SERVER_PASSWORD }}
           script: |
             # 安装 MySQL
-            if ! command -v mysql &> /dev/null; then
+            if ! command -v mysqld &> /dev/null; then
               apt-get update -q
               apt-get install -y -q mysql-server
+              sed -i 's/# datadir.*= \/var\/lib\/mysql/datadir = \/var\/lib\/mysql/' /etc/mysql/mysql.conf.d/mysqld.cnf
               systemctl enable mysql
               systemctl start mysql
-              mysql -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${{ secrets.DB_PASSWORD }}'; FLUSH PRIVILEGES;"
+            else
+              systemctl start mysql || true
             fi
-            # 安装 Node.js
-            if ! command -v node &> /dev/null; then
-              curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
-              apt-get install -y nodejs
-            fi
+            # 设置 MySQL root 密码
+            mysql --socket=/var/run/mysqld/mysqld.sock -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${{ secrets.DB_PASSWORD }}'; FLUSH PRIVILEGES;" 2>/dev/null || true
             # 安装 PM2
             if ! command -v pm2 &> /dev/null; then
               npm install -g pm2
             fi
             # 创建目录
-            mkdir -p /www/wwwroot/zongce/client
-            mkdir -p /www/wwwroot/zongce/server
             mkdir -p /www/wwwroot/zongce/server/uploads
+            mkdir -p /www/wwwroot/personal_website/project/zongce
 
       - name: Deploy client files
         uses: appleboy/scp-action@v0.1.7
@@ -64,7 +62,7 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           password: ${{ secrets.SERVER_PASSWORD }}
           source: 'client/dist/*'
-          target: '/www/wwwroot/zongce/client'
+          target: '/www/wwwroot/personal_website/project/zongce'
           strip_components: 2
 
       - name: Deploy server files
@@ -86,24 +84,25 @@ jobs:
           script: |
             cd /www/wwwroot/zongce/server
             # 写入 .env
-            cat > .env << EOF
+            cat > .env << 'ENVEOF'
             PORT=3000
             DB_HOST=localhost
             DB_PORT=3306
             DB_USER=root
-            DB_PASSWORD=${{ secrets.DB_PASSWORD }}
+            DB_PASSWORD=DBPASSWORD_PLACEHOLDER
             DB_NAME=zongce_db
-            JWT_SECRET=${{ secrets.JWT_SECRET }}
-            EOF
-            # 初始化数据库（首次）
-            mysql -u root -p"${{ secrets.DB_PASSWORD }}" < init.sql 2>/dev/null || true
+            JWT_SECRET=JWTSECRET_PLACEHOLDER
+            ENVEOF
+            sed -i "s/DBPASSWORD_PLACEHOLDER/${{ secrets.DB_PASSWORD }}/" .env
+            sed -i "s/JWTSECRET_PLACEHOLDER/${{ secrets.JWT_SECRET }}/" .env
+            # 初始化数据库
+            mysql -u root -p"${{ secrets.DB_PASSWORD }}" --socket=/var/run/mysqld/mysqld.sock < init.sql 2>/dev/null || true
             # 安装依赖
             npm ci --omit=dev
             # 重启服务
             pm2 restart zongce-server 2>/dev/null || pm2 start src/index.js --name zongce-server
             pm2 save
-            # 配置 Nginx zongce
-            python3 -c "open('/etc/nginx/sites-available/zongce','w').write('location /project/zongce/ {\\n    alias /www/wwwroot/zongce/client/;\\n    index index.html;\\n    try_files \$uri \$uri/ /project/zongce/index.html;\\n}\\nlocation /project/zongce/api/ {\\n    proxy_pass http://localhost:3000/api/;\\n    proxy_http_version 1.1;\\n    proxy_set_header Host \$host;\\n    proxy_set_header X-Real-IP \$remote_addr;\\n}\\n')"
-            # 重写主 Nginx 配置（确保只有一个 include）
-            python3 -c "open('/etc/nginx/sites-available/personal_website','w').write('server {\\n    listen 80 default_server;\\n    listen [::]:80 default_server;\\n    root /www/wwwroot/personal_website;\\n    index index.html;\\n    server_name _;\\n    include /etc/nginx/sites-available/zongce;\\n    location / {\\n        try_files \$uri \$uri/ /index.html;\\n    }\\n}\\n')"
-            nginx -t && nginx -s reload
+            pm2 startup | tail -1 | bash || true
+            # 修复前端文件权限
+            chmod -R 755 /www/wwwroot/personal_website/project/zongce
+            nginx -s reload 2>/dev/null || true
