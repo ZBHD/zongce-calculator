@@ -7,7 +7,7 @@ async function run() {
     host: 'localhost',
     port: 3306,
     user: 'root',
-    password: '',
+    password: process.env.DB_PASSWORD || '',
     multipleStatements: true,
   });
   console.log('数据库连接成功');

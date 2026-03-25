@@ -26,6 +26,7 @@ const importVisible = ref(false)
 const importPreview = ref([])
 const importFile = ref(null)
 const importResult = ref(null)
+const importUsers = ref([])
 const importing = ref(false)
 
 async function fetchList() {
@@ -83,23 +84,31 @@ async function deleteUser(row) {
 function handleFileChange(file) {
   importFile.value = file.raw
   importResult.value = null
+  importUsers.value = []
   const reader = new FileReader()
   reader.onload = (e) => {
     const wb = XLSX.read(e.target.result, { type: 'array' })
     const ws = wb.Sheets[wb.SheetNames[0]]
     const json = XLSX.utils.sheet_to_json(ws, { header: 1 })
     importPreview.value = json.slice(0, 6)
+    // 跳过表头行，映射字段
+    importUsers.value = json.slice(1).filter(r => r[0]).map(r => ({
+      student_id: String(r[0]),
+      name: String(r[1]),
+      class_name: String(r[3] || ''),
+      role: String(r[4] || 'student'),
+      password: String(r[5]),
+    }))
   }
   reader.readAsArrayBuffer(file.raw)
 }
 
 async function doImport() {
   if (!importFile.value) return ElMessage.warning('请先选择文件')
+  if (!importUsers.value.length) return ElMessage.warning('文件中没有可导入的数据')
   importing.value = true
   try {
-    const fd = new FormData()
-    fd.append('file', importFile.value)
-    const res = await ax.post('/users/batch', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+    const res = await ax.post('/users/batch', { users: importUsers.value })
     importResult.value = res.data
     ElMessage.success('导入完成')
     fetchList()
@@ -225,7 +234,7 @@ const ROLE_MAP = { admin: '管理员', class_committee: '班委', student: '学�
             </table>
           </div>
           <div v-if="importResult" class="import-result">
-            <div class="result-ok">成功导入 {{ importResult.success }} 条</div>
+            <div class="result-ok">成功导入 {{ importResult.created }} 条</div>
             <div class="result-skip">跳过 {{ importResult.skipped }} 条</div>
             <div v-if="importResult.errors?.length" class="result-errors">
               <div class="err-title">错误明细：</div>
