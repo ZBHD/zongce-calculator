@@ -42,6 +42,8 @@ async function handleLogin() {
       localStorage.setItem('user', JSON.stringify(data.user))
       ElMessage.success('登录成功')
       const isAdmin = ['admin', 'class_committee'].includes(data.user.role)
+      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768
+      if (!isAdmin && isMobile) { router.push('/m/home'); return }
       router.push(isAdmin ? '/admin/dashboard' : '/student/welcome')
     }
   } catch (e) {
@@ -86,6 +88,8 @@ async function handleChangePassword() {
     ElMessage.success('密码已更新，欢迎使用')
     pwdDialog.value = false
     const isAdmin = ['admin', 'class_committee'].includes(pendingUser.role)
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768
+    if (!isAdmin && isMobile) { router.push('/m/home'); return }
     router.push(isAdmin ? '/admin/dashboard' : '/student/welcome')
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '修改失败')
@@ -146,7 +150,7 @@ async function handleChangePassword() {
         </div>
       </div>
 
-      <div class="year-badge">2026 · v0.0.10</div>
+      <div class="year-badge">2026 · v0.0.12</div>
     </div>
 
     <!-- 右侧登录区 -->
