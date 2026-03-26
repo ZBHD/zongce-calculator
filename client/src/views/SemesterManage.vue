@@ -82,6 +82,30 @@ async function deleteSemester(row) {
   } catch (e) { ElMessage.error(e.response?.data?.message || '删除失败') }
 }
 
+const downloadMenuRow = ref(null)
+
+async function downloadFile(type, row) {
+  downloadMenuRow.value = null
+  try {
+    const res = await ax.get(`/export/${type}/${row.id}`, { responseType: 'blob' })
+    const urlObj = URL.createObjectURL(res.data)
+    const a = document.createElement('a')
+    a.href = urlObj
+    const nameMap = { ranking: `综测排名_${row.name}.xlsx`, academic: `学习成绩排名_${row.name}.xlsx`, materials: `佐证材料_${row.name}.zip` }
+    a.download = nameMap[type] || `${type}_${row.id}`
+    a.click()
+    URL.revokeObjectURL(urlObj)
+  } catch (e) { ElMessage.error('下载失败：' + (e.response?.data?.message || e.message)) }
+}
+
+async function downloadAll(row) {
+  ElMessage.info('开始下载三个文件，请稍候…')
+  for (const type of ['ranking', 'academic', 'materials']) {
+    await downloadFile(type, row)
+    await new Promise(r => setTimeout(r, 400))
+  }
+}
+
 async function activateSemester(row) {
   try {
     await ax.put(`/semesters/${row.id}`, {
@@ -193,7 +217,12 @@ async function archiveSemester(row) {
 
         <!-- 操作按钮 -->
         <div class="sm-card-actions">
-          <button class="sm-act-btn" @click="openEdit(row)" title="编辑">编辑</button>
+          <template v-if="getStatus(row) === 'archived'">
+            <button class="sm-act-btn act-download" @click="downloadAll(row)" title="下载">下载</button>
+          </template>
+          <template v-else>
+            <button class="sm-act-btn" @click="openEdit(row)" title="编辑">编辑</button>
+          </template>
           <button
             v-if="getStatus(row) === 'normal'"
             class="sm-act-btn act-activate"
@@ -466,6 +495,31 @@ async function archiveSemester(row) {
 .act-archive:hover { background: #757575; color: #fff; }
 .act-delete { border-color: #C62828; color: #C62828; }
 .act-delete:hover { background: #C62828; color: #fff; }
+.act-download { border-color: #2E7D52; color: #2E7D52; }
+.act-download:hover { background: #2E7D52; color: #fff; }
+.sm-download-wrap { position: relative; }
+.sm-download-menu {
+  position: absolute;
+  right: 0; top: calc(100% + 4px);
+  background: var(--bg, #FAFAF8);
+  border: 1px solid var(--border, #E0DED8);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.12);
+  z-index: 100;
+  min-width: 120px;
+  overflow: hidden;
+}
+.sm-download-menu button {
+  display: block; width: 100%;
+  padding: 9px 16px;
+  text-align: left;
+  font-size: 13px;
+  background: none; border: none;
+  color: var(--text, #1A1A1A);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.sm-download-menu button:hover { background: var(--bg-subtle, #F5F4F0); }
 
 /* ── 弹窗 ── */
 .sm-overlay {

@@ -21,6 +21,7 @@ const score = ref(null)
 const detail = ref(null)
 const loading = ref(false)
 const announcements = ref([])
+const annDetail = ref(null)
 
 const MOTTOS = [
   '每一分努力都值得被看见。',
@@ -101,9 +102,12 @@ function scoreColor(v, max) {
     </header>
 
     <!-- 公告横幅 -->
-    <div v-if="announcements.length" class="mh-ann">
+    <div v-if="announcements.length" class="mh-ann" @click="annDetail = announcements[0]" style="cursor:pointer">
       <span class="mh-ann-dot"></span>
-      <span class="mh-ann-text">{{ announcements[0].title }}</span>
+      <div class="mh-ann-body">
+        <span class="mh-ann-title">{{ announcements[0].title }}</span>
+        <span v-if="announcements[0].content" class="mh-ann-excerpt">{{ announcements[0].content.slice(0, 20) }}{{ announcements[0].content.length > 20 ? '…' : '' }}</span>
+      </div>
     </div>
 
     <!-- 总分大卡 -->
@@ -150,6 +154,22 @@ function scoreColor(v, max) {
     <!-- 励志语 -->
     <div class="mh-motto">{{ motto }}</div>
   </div>
+
+  <!-- 公告详情 Action Sheet -->
+  <Transition name="sheet">
+    <div v-if="annDetail" class="mh-sheet-mask" @click.self="annDetail = null">
+      <div class="mh-sheet">
+        <div class="mh-sheet-handle"></div>
+        <div class="mh-sheet-tag" :class="annDetail.priority === 'urgent' ? 'tag-urgent' : 'tag-normal'">
+          {{ annDetail.priority === 'urgent' ? '紧急通知' : '公告' }}
+        </div>
+        <div class="mh-sheet-title">{{ annDetail.title }}</div>
+        <div class="mh-sheet-content">{{ annDetail.content }}</div>
+        <div class="mh-sheet-time">{{ annDetail.created_at ? new Date(annDetail.created_at).toLocaleDateString('zh-CN') : '' }}</div>
+        <button class="mh-sheet-close" @click="annDetail = null">关闭</button>
+      </div>
+    </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -218,7 +238,9 @@ function scoreColor(v, max) {
   width: 6px; height: 6px; border-radius: 50%;
   background: var(--m-accent); flex-shrink: 0;
 }
-.mh-ann-text { font-size: 13px; color: var(--m-text-muted); line-height: 1.4; }
+.mh-ann-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mh-ann-title { font-size: 13px; color: var(--m-text); font-weight: 600; line-height: 1.4; }
+.mh-ann-excerpt { font-size: 12px; color: var(--m-text-muted); line-height: 1.4; }
 
 .mh-score-card {
   background: linear-gradient(135deg, #C8392B 0%, #a82a1e 100%);
@@ -298,4 +320,60 @@ function scoreColor(v, max) {
   letter-spacing: 0.3px;
   animation: pageFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.28s both;
 }
+/* 公告详情 Action Sheet */
+.mh-sheet-mask {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.4);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 200;
+  display: flex; align-items: flex-end;
+}
+.mh-sheet {
+  width: 100%;
+  background: var(--m-card);
+  border-radius: 20px 20px 0 0;
+  padding: 12px 20px calc(env(safe-area-inset-bottom) + 24px);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.mh-sheet-handle {
+  width: 36px; height: 4px; border-radius: 2px;
+  background: var(--m-border);
+  margin: 0 auto 8px;
+}
+.mh-sheet-tag {
+  align-self: flex-start;
+  font-size: 11px; font-weight: 700;
+  padding: 3px 10px; border-radius: 6px;
+  letter-spacing: 0.5px;
+}
+.tag-urgent { background: rgba(200,57,43,0.12); color: #C8392B; }
+.tag-normal { background: rgba(26,110,168,0.12); color: #1A6EA8; }
+.mh-sheet-title {
+  font-size: 17px; font-weight: 700;
+  color: var(--m-text); line-height: 1.4;
+  letter-spacing: -0.3px;
+}
+.mh-sheet-content {
+  font-size: 14px; color: var(--m-text-muted);
+  line-height: 1.8; white-space: pre-wrap;
+}
+.mh-sheet-time {
+  font-size: 12px; color: var(--m-text-faint);
+  text-align: right;
+}
+.mh-sheet-close {
+  width: 100%; padding: 15px;
+  border: none; border-radius: 14px;
+  font-size: 16px; font-weight: 600;
+  background: var(--m-bg); color: var(--m-text-muted);
+  cursor: pointer; transition: opacity 0.15s;
+}
+.mh-sheet-close:active { opacity: 0.75; }
+
+/* Sheet 动画 */
+.sheet-enter-active, .sheet-leave-active { transition: opacity 0.25s ease; }
+.sheet-enter-active .mh-sheet, .sheet-leave-active .mh-sheet { transition: transform 0.28s cubic-bezier(0.32,0,0.67,0); }
+.sheet-enter-from, .sheet-leave-to { opacity: 0; }
+.sheet-enter-from .mh-sheet, .sheet-leave-to .mh-sheet { transform: translateY(100%); }
 </style>

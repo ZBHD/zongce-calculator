@@ -11,6 +11,10 @@ export default defineConfig({
         target: 'http://localhost:3000',
         rewrite: (path) => path.replace('/project/zongce/api', '/api'),
       },
+      '/project/zongce/uploads': {
+        target: 'http://localhost:3000',
+        rewrite: (path) => path.replace('/project/zongce/uploads', '/uploads'),
+      },
     },
   },
 })

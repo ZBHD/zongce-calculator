@@ -4,7 +4,7 @@ import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const baseUrl = API.replace('/api', '')
+const baseUrl = API.startsWith('http') ? API.replace('/api', '') : API.replace('/api', '')
 const resolveUrl = (url) => url.startsWith('http') ? url : baseUrl + url
 const token = localStorage.getItem('token')
 const axiosAuth = axios.create({

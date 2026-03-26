@@ -46,7 +46,9 @@ const MOTTOS = [
 const motto = ref(MOTTOS[Math.floor(Math.random() * MOTTOS.length)])
 
 const announcements = ref([])
+const adminBanners = ref([])
 const closedAnnouncements = ref(new Set())
+function closeAnn(id) { closedAnnouncements.value = new Set([...closedAnnouncements.value, id]) }
 
 // ── 管理端公告管理 ──
 const annDialogVisible = ref(false)
@@ -58,7 +60,16 @@ async function fetchAnnouncements() {
   try {
     const token = localStorage.getItem('token')
     const { data } = await axios.get(`${API}/announcements/all`, { headers: { Authorization: `Bearer ${token}` } })
-    if (data.success) announcements.value = data.data
+    if (data.success) {
+      announcements.value = data.data
+      // 管理员横幅只显示当前有效公告
+      const now = Date.now()
+      adminBanners.value = data.data.filter(a => {
+        if (a.expires_at && new Date(a.expires_at).getTime() < now) return false
+        if (a.starts_at && new Date(a.starts_at).getTime() > now) return false
+        return true
+      })
+    }
   } catch {}
 }
 
@@ -399,11 +410,14 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
     <main class="main-content">
       <!-- 公告横幅 -->
       <TransitionGroup name="ann" tag="div">
-        <div v-for="ann in announcements" :key="ann.id" v-show="!closedAnnouncements.has(ann.id)" class="ann-banner" :class="ann.priority === 'urgent' ? 'ann-urgent' : 'ann-normal'">
+        <div v-for="ann in (isAdmin ? adminBanners : announcements)" :key="ann.id"
+             v-show="!closedAnnouncements.value.has(ann.id)"
+             class="ann-banner"
+             :class="ann.priority === 'urgent' ? 'ann-urgent' : 'ann-normal'">
           <span class="ann-icon">{{ ann.priority === 'urgent' ? '⚠' : '📢' }}</span>
           <span class="ann-title">{{ ann.title }}</span>
           <span class="ann-content">{{ ann.content }}</span>
-          <button class="ann-close" @click="closedAnnouncements.add(ann.id)">×</button>
+          <button class="ann-close" @click="closeAnn(ann.id)">×</button>
         </div>
       </TransitionGroup>
 
@@ -502,34 +516,40 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
                 <div class="ah-scard" @click="goAudit('pending')">
                   <div class="ah-scard-accent" style="background:#D97706"></div>
                   <div class="ah-scard-body">
-                    <div class="ah-scard-top">
-                      <span class="ah-scard-tag" style="background:#FEF3C7;color:#92400E">待审核</span>
+                    <div class="ah-scard-main">
+                      <div class="ah-scard-left">
+                        <span class="ah-scard-tag" style="background:#FEF3C7;color:#92400E">待审核</span>
+                        <div class="ah-scard-num" style="color:#D97706">{{ adminStats.pending }}</div>
+                        <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.pending/adminStats.total*100,100)+'%':'0%',background:'#D97706'}"></div></div>
+                      </div>
                       <span class="ah-scard-pct" style="color:#D97706">{{ adminStats.total ? Math.round(adminStats.pending/adminStats.total*100) : 0 }}%</span>
                     </div>
-                    <div class="ah-scard-num" style="color:#D97706">{{ adminStats.pending }}</div>
-                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.pending/adminStats.total*100,100)+'%':'0%',background:'#D97706'}"></div></div>
                   </div>
                 </div>
                 <div class="ah-scard" @click="goAudit('appealing')">
                   <div class="ah-scard-accent" style="background:#C8392B"></div>
                   <div class="ah-scard-body">
-                    <div class="ah-scard-top">
-                      <span class="ah-scard-tag" style="background:#FEE2E2;color:#991B1B">申诉中</span>
+                    <div class="ah-scard-main">
+                      <div class="ah-scard-left">
+                        <span class="ah-scard-tag" style="background:#FEE2E2;color:#991B1B">申诉中</span>
+                        <div class="ah-scard-num" style="color:#C8392B">{{ adminStats.appealing }}</div>
+                        <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.appealing/adminStats.total*100,100)+'%':'0%',background:'#C8392B'}"></div></div>
+                      </div>
                       <span class="ah-scard-pct" style="color:#C8392B">{{ adminStats.total ? Math.round(adminStats.appealing/adminStats.total*100) : 0 }}%</span>
                     </div>
-                    <div class="ah-scard-num" style="color:#C8392B">{{ adminStats.appealing }}</div>
-                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.appealing/adminStats.total*100,100)+'%':'0%',background:'#C8392B'}"></div></div>
                   </div>
                 </div>
                 <div class="ah-scard" @click="goAudit('reviewed')">
                   <div class="ah-scard-accent" style="background:#2E7D52"></div>
                   <div class="ah-scard-body">
-                    <div class="ah-scard-top">
-                      <span class="ah-scard-tag" style="background:#D1FAE5;color:#065F46">已审批</span>
+                    <div class="ah-scard-main">
+                      <div class="ah-scard-left">
+                        <span class="ah-scard-tag" style="background:#D1FAE5;color:#065F46">已审批</span>
+                        <div class="ah-scard-num" style="color:#2E7D52">{{ adminStats.reviewed }}</div>
+                        <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.reviewed/adminStats.total*100,100)+'%':'0%',background:'#2E7D52'}"></div></div>
+                      </div>
                       <span class="ah-scard-pct" style="color:#2E7D52">{{ adminStats.total ? Math.round(adminStats.reviewed/adminStats.total*100) : 0 }}%</span>
                     </div>
-                    <div class="ah-scard-num" style="color:#2E7D52">{{ adminStats.reviewed }}</div>
-                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.reviewed/adminStats.total*100,100)+'%':'0%',background:'#2E7D52'}"></div></div>
                   </div>
                 </div>
               </div>
@@ -1763,7 +1783,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   flex-shrink: 0;
 }
 
-/* ── 统计卡片新版 ── */
+/* ── 申请统计卡片 ── */
 .ah-stat-cards-new {
   display: flex;
   flex-direction: column;
@@ -1797,6 +1817,17 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
+}
+.ah-scard-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+}
+.ah-scard-left {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
 }
 .ah-scard-top {
@@ -1810,24 +1841,27 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   padding: 2px 8px;
   border-radius: 4px;
   letter-spacing: 0.5px;
+  align-self: flex-start;
 }
 .ah-scard-pct {
-  font-size: 12px;
+  font-size: 20px;
   font-weight: 800;
-  letter-spacing: -0.3px;
+  letter-spacing: -0.5px;
+  flex-shrink: 0;
+  align-self: center;
 }
 .ah-scard-num {
-  font-size: 36px;
+  font-size: 42px;
   font-weight: 800;
   line-height: 1;
-  letter-spacing: -1px;
+  letter-spacing: -2px;
 }
 .ah-scard-bar {
   height: 3px;
   background: var(--border, #E0DED8);
   border-radius: 2px;
   overflow: hidden;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .ah-scard-fill {
   height: 100%;
@@ -1912,9 +1946,10 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   border: 1px solid var(--border, #E0DED8);
   border-radius: 10px;
   box-shadow: 0 2px 8px rgba(0,0,0,0.06);
-  overflow: hidden;
+  overflow-y: auto;
   flex: 1;
   min-height: 320px;
+  max-height: 520px;
   animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.14s both;
 }
 .ah-ann-item-new {

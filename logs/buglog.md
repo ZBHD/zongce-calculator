@@ -1,3 +1,12 @@
+## v0.0.11
+## 2026-03-26 23:05:43
+
+**文件**：`client/src/views/Home.vue`、`client/src/components/mobile/MobileHome.vue`、`client/src/components/mobile/MobileApps.vue`、`client/src/views/SemesterManage.vue`、`server/src/controllers/applicationsController.js`、`server/src/controllers/announcementsController.js`、`client/vite.config.js`
+**问题**：1. 公告发布后学生端不显示横幅；2. 管理员端无法查看学生上传图片；3. 已过期公告横幅仍显示；4. 历史公告列表无滚动；5. 学期管理归档状态缺少下载入口；6. 手机端公告无法查看详情；7. 手机端申请记录无时间线；8. 管理员申请统计板块样式陈旧；9. 时间线缺少审批人信息
+**解决**：SQL 字段 u.username→u.name 修复公告查询；新增 adminBanners ref 分离管理员/学生横幅；closedAnnouncements 改为不可变 Set 修复响应式；Vite 代理补充 /project/zongce/uploads；公告列表改为 max-height+overflow-y:auto；学期归档改为一键下载三文件；手机端公告点击弹出 action sheet 详情；手机端申请记录新增时间线；管理员首页申请统计还原为竖排圆角卡片含进度条，百分比移至右侧垂直居中，数字放大；后端 list 查询 JOIN reviewer 用户表返回 reviewer_name，时间线显示审批人
+
+---
+
 ## v0.0.1
 ## 2026-03-24 23:21:22
 

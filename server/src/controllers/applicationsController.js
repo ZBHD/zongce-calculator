@@ -18,13 +18,14 @@ async function list(req, res) {
     const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
     const [rows] = await pool.query(
       `SELECT a.*, u.name AS student_name, u.student_id, m.name AS metric_name,
-              ap.reason AS appeal_reason
+              ap.reason AS appeal_reason, r.name AS reviewer_name
        FROM applications a
        JOIN users u ON a.user_id = u.id
        JOIN metrics m ON a.metric_id = m.id
        LEFT JOIN appeals ap ON ap.application_id = a.id AND ap.id = (
          SELECT MAX(id) FROM appeals WHERE application_id = a.id
        )
+       LEFT JOIN users r ON a.reviewer_id = r.id
        ${where} ORDER BY a.created_at DESC`,
       values
     );

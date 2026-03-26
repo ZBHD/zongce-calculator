@@ -114,8 +114,28 @@ async function confirmAppeal() {
           <span class="ma-cat">{{ app.category_name || '' }}</span>
           <span class="ma-score" v-if="app.score_value">+{{ app.score_value }} 分</span>
         </div>
+
+        <!-- 时间线 -->
+        <div class="ma-timeline">
+          <div class="ma-tl-item">
+            <div class="ma-tl-dot dot-submit"></div>
+            <div class="ma-tl-line" v-if="app.reviewed_at"></div>
+            <div class="ma-tl-body">
+              <span class="ma-tl-label">提交申报</span>
+              <span class="ma-tl-time">{{ app.created_at ? new Date(app.created_at).toLocaleDateString('zh-CN') : '' }}</span>
+            </div>
+          </div>
+          <div class="ma-tl-item" v-if="app.reviewed_at">
+            <div class="ma-tl-dot" :class="app.status === 'approved' ? 'dot-approved' : app.status === 'rejected' ? 'dot-rejected' : 'dot-submit'"></div>
+            <div class="ma-tl-body">
+              <span class="ma-tl-label">{{ app.status === 'approved' ? '审核通过' : app.status === 'rejected' ? '审核驳回' : '已审核' }}<span v-if="app.reviewer_name" class="ma-tl-reviewer"> · {{ app.reviewer_name }}</span></span>
+              <span class="ma-tl-time">{{ new Date(app.reviewed_at).toLocaleDateString('zh-CN') }}</span>
+            </div>
+          </div>
+        </div>
+
         <div class="ma-card-foot">
-          <span class="ma-time">{{ app.created_at ? new Date(app.created_at).toLocaleDateString('zh-CN') : '' }}</span>
+          <span></span>
           <button
             v-if="app.status === 'pending'"
             class="ma-revoke-btn"
@@ -128,7 +148,7 @@ async function confirmAppeal() {
             @click="askAppeal(app)"
           >申诉</button>
         </div>
-        <div v-if="app.reject_reason" class="ma-reason">驳回原因：{{ app.reject_reason }}</div>
+        <div v-if="app.review_remark" class="ma-reason">驳回原因：{{ app.review_remark }}</div>
       </div>
     </div>
   </div>
@@ -334,4 +354,45 @@ async function confirmAppeal() {
 .sheet-enter-active .ma-sheet, .sheet-leave-active .ma-sheet { transition: transform 0.28s cubic-bezier(0.32,0,0.67,0); }
 .sheet-enter-from, .sheet-leave-to { opacity: 0; }
 .sheet-enter-from .ma-sheet, .sheet-leave-to .ma-sheet { transform: translateY(100%); }
+/* 时间线 */
+.ma-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 10px 0 4px;
+  padding: 0 2px;
+}
+.ma-tl-item {
+  display: flex;
+  gap: 10px;
+  position: relative;
+}
+.ma-tl-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  margin-top: 4px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 1;
+}
+.dot-submit  { background: var(--m-text-faint); }
+.dot-approved { background: #2E7D52; }
+.dot-rejected { background: #C8392B; }
+.ma-tl-line {
+  position: absolute;
+  left: 3.5px; top: 12px;
+  width: 1px; bottom: -8px;
+  background: var(--m-border);
+}
+.ma-tl-body {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 10px;
+  flex: 1;
+}
+.ma-tl-label { font-size: 12px; color: var(--m-text-muted); }
+.ma-tl-reviewer { color: var(--m-text-faint); font-size: 11px; }
+.ma-tl-time  { font-size: 11px; color: var(--m-text-faint); margin-left: auto; }
+
 </style>
