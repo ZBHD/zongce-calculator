@@ -5,4 +5,12 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   plugins: [vue()],
   base: '/project/zongce/',
+  server: {
+    proxy: {
+      '/project/zongce/api': {
+        target: 'http://localhost:3000',
+        rewrite: (path) => path.replace('/project/zongce/api', '/api'),
+      },
+    },
+  },
 })

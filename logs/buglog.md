@@ -135,3 +135,15 @@ pm2 restart zongce-server --update-env
 **解决**：界面视觉升级，动效体验提升，暗色模式全面修复
 
 ---
+## v0.0.10
+## 2026-03-26 14:00:28
+
+**文件**：`client/src/router/index.js`、`client/src/views/Home.vue`、`client/src/views/Login.vue`、`client/vite.config.js`
+**问题**：
+1. 路由改造为嵌套路由后所有页面白屏：嵌套路由要求父组件含 `<router-view>`，但 Home.vue 使用 v-if 内联渲染所有子面板，无 router-view，导致子路由匹配成功但内容无处渲染
+2. 生产环境所有列表加载失败（加载申请列表失败、加载用户列表失败等）：`VITE_API_URL=http://localhost:3000/api` 被 Vite 硬编码进构建产物，服务器端浏览器请求 localhost:3000 无法访问
+**解决**：
+1. 路由回退为扁平结构，每个路径直接 component: Home，通过 `route.meta.panel` 驱动 activeMenu，URL 效果不变（/admin/dashboard、/student/welcome 等分角色路径保留）
+2. `VITE_API_URL` 改为相对路径 `/project/zongce/api`，vite.config.js 添加 proxy 使本地开发也能正确代理到 localhost:3000
+
+---
