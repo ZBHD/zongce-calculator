@@ -30,7 +30,11 @@ async function exportMaterials(req, res) {
 
     for (const row of rows) {
       let urls;
-      try { urls = JSON.parse(row.attachment_urls); } catch { continue; }
+      try {
+        urls = Array.isArray(row.attachment_urls)
+          ? row.attachment_urls
+          : JSON.parse(row.attachment_urls);
+      } catch { continue; }
       if (!Array.isArray(urls) || urls.length === 0) continue;
 
       // 目录名：学号-姓名/项目名称
