@@ -41,7 +41,8 @@ async function handleLogin() {
       localStorage.setItem('token', data.token)
       localStorage.setItem('user', JSON.stringify(data.user))
       ElMessage.success('登录成功')
-      router.push('/home')
+      const isAdmin = ['admin', 'class_committee'].includes(data.user.role)
+      router.push(isAdmin ? '/admin/dashboard' : '/student/welcome')
     }
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '服务器错误，请检查后端是否启动')
@@ -84,7 +85,8 @@ async function handleChangePassword() {
     localStorage.setItem('user', JSON.stringify(pendingUser))
     ElMessage.success('密码已更新，欢迎使用')
     pwdDialog.value = false
-    router.push('/home')
+    const isAdmin = ['admin', 'class_committee'].includes(pendingUser.role)
+    router.push(isAdmin ? '/admin/dashboard' : '/student/welcome')
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '修改失败')
   } finally {

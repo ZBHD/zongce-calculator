@@ -1,44 +1,44 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Login from '../views/Login.vue'
 import Home from '../views/Home.vue'
-import Submission from '../views/Submission.vue'
-import Audit from '../views/Audit.vue'
-import UserManage from '../views/UserManage.vue'
-import MetricsManage from '../views/MetricsManage.vue'
-import SemesterManage from '../views/SemesterManage.vue'
 
 const routes = [
   { path: '/', redirect: '/login' },
   { path: '/login', component: Login },
   {
     path: '/home',
+    redirect: () => {
+      const user = JSON.parse(localStorage.getItem('user') || '{}')
+      const isAdmin = ['admin', 'class_committee'].includes(user.role)
+      return isAdmin ? '/admin/dashboard' : '/student/welcome'
+    },
+  },
+  {
+    path: '/admin',
+    component: Home,
+    meta: { requiresAuth: true, requiresAdmin: true },
+    children: [
+      { path: '', redirect: 'dashboard' },
+      { path: 'dashboard', meta: { panel: 'admin-home' } },
+      { path: 'audit', meta: { panel: 'audit' } },
+      { path: 'users', meta: { panel: 'users' } },
+      { path: 'metrics', meta: { panel: 'metrics' } },
+      { path: 'semesters', meta: { panel: 'semesters' } },
+      { path: 'standards', meta: { panel: 'standards' } },
+    ],
+  },
+  {
+    path: '/student',
     component: Home,
     meta: { requiresAuth: true },
-  },
-  {
-    path: '/submission',
-    component: Submission,
-    meta: { requiresAuth: true },
-  },
-  {
-    path: '/audit',
-    component: Audit,
-    meta: { requiresAuth: true },
-  },
-  {
-    path: '/admin/users',
-    component: UserManage,
-    meta: { requiresAuth: true, requiresAdmin: true },
-  },
-  {
-    path: '/admin/metrics',
-    component: MetricsManage,
-    meta: { requiresAuth: true, requiresAdmin: true },
-  },
-  {
-    path: '/admin/semesters',
-    component: SemesterManage,
-    meta: { requiresAuth: true, requiresAdmin: true },
+    children: [
+      { path: '', redirect: 'welcome' },
+      { path: 'welcome', meta: { panel: 'welcome' } },
+      { path: 'submission', meta: { panel: 'submission' } },
+      { path: 'applications', meta: { panel: 'applications' } },
+      { path: 'simulate', meta: { panel: 'simulate' } },
+      { path: 'standards', meta: { panel: 'standards' } },
+    ],
   },
 ]
 
@@ -49,22 +49,34 @@ const router = createRouter({
 
 router.beforeEach((to, from, next) => {
   const token = localStorage.getItem('token')
+  const user = JSON.parse(localStorage.getItem('user') || '{}')
+  const isAdmin = ['admin', 'class_committee'].includes(user.role)
+
+  // 未登录
   if (to.meta.requiresAuth && !token) {
     next('/login')
     return
   }
-  if (to.meta.requiresAdmin) {
-    const user = JSON.parse(localStorage.getItem('user') || '{}')
-    if (!['admin', 'class_committee'].includes(user.role)) {
-      next('/home')
-      return
-    }
-  }
+
+  // 已登录访问 /login
   if (to.path === '/login' && token) {
-    next('/home')
-  } else {
-    next()
+    next(isAdmin ? '/admin/dashboard' : '/student/welcome')
+    return
   }
+
+  // 学生访问 /admin/*
+  if (to.path.startsWith('/admin') && token && !isAdmin) {
+    next('/student/welcome')
+    return
+  }
+
+  // 管理员访问 /student/*
+  if (to.path.startsWith('/student') && token && isAdmin) {
+    next('/admin/dashboard')
+    return
+  }
+
+  next()
 })
 
 export default router

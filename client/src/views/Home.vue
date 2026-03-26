@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, provide, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import axios from 'axios'
 import { ElMessageBox } from 'element-plus'
 import Submission from './Submission.vue'
@@ -12,9 +12,12 @@ import MetricsManage from './MetricsManage.vue'
 import SemesterManage from './SemesterManage.vue'
 
 const router = useRouter()
+const route = useRoute()
 const user = computed(() => JSON.parse(localStorage.getItem('user') || '{}'))
 const isAdmin = computed(() => ['admin', 'class_committee'].includes(user.value.role))
-const activeMenu = ref('welcome')
+
+// activeMenu 由路由 meta.panel 驱动
+const activeMenu = computed(() => route.meta?.panel || (isAdmin.value ? 'admin-home' : 'welcome'))
 const stdOpen = ref({ academic: true, moral: false, physical: false, notes: false })
 
 const isDark = ref(localStorage.getItem('theme') === 'dark')
@@ -142,27 +145,23 @@ watch(activeMenu, (val) => {
 const navItems = computed(() => {
   if (isAdmin.value) {
     return [
-      { key: 'admin-home', label: '首页',     icon: '◈' },
-      { key: 'audit',     label: '审核管理', icon: '◉' },
-      { key: 'users',     label: '用户管理', icon: '◆' },
-      { key: 'metrics',   label: '指标管理', icon: '◇' },
-      { key: 'semesters', label: '学期管理', icon: '▫' },
-      { key: 'standards', label: '评分标准', icon: '◎' },
+      { key: 'admin-home', label: '首页',     icon: '◈', to: '/admin/dashboard' },
+      { key: 'audit',     label: '审核管理', icon: '◉', to: '/admin/audit' },
+      { key: 'users',     label: '用户管理', icon: '◆', to: '/admin/users' },
+      { key: 'metrics',   label: '指标管理', icon: '◇', to: '/admin/metrics' },
+      { key: 'semesters', label: '学期管理', icon: '▫', to: '/admin/semesters' },
+      { key: 'standards', label: '评分标准', icon: '◎', to: '/admin/standards' },
     ]
   }
   return [
-    { key: 'welcome',     label: '首页',     icon: '◈' },
-    { key: 'submission',  label: '综测填报', icon: '◉' },
-    { key: 'applications',label: '我的申请', icon: '◎' },
-    { key: 'simulate',    label: '冲刺模拟', icon: '◆' },
-    { key: 'standards',   label: '评分标准', icon: '◇' },
+    { key: 'welcome',     label: '首页',     icon: '◈', to: '/student/welcome' },
+    { key: 'submission',  label: '综测填报', icon: '◉', to: '/student/submission' },
+    { key: 'applications',label: '我的申请', icon: '◎', to: '/student/applications' },
+    { key: 'simulate',    label: '冲刺模拟', icon: '◆', to: '/student/simulate' },
+    { key: 'standards',   label: '评分标准', icon: '◇', to: '/student/standards' },
   ]
 })
 
-const defaultMenu = computed(() => isAdmin.value ? 'admin-home' : 'welcome')
-onMounted(() => { activeMenu.value = defaultMenu.value })
-
-// ── 管理端首页数据 ──
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 const adminStats = ref({ pending: 0, appealing: 0, reviewed: 0, total: 0 })
 const allApps = ref([])
@@ -266,7 +265,7 @@ provide('auditInitTab', auditInitTab)
 
 function goAudit(tab) {
   auditInitTab.value = tab
-  activeMenu.value = 'audit'
+  router.push('/admin/audit')
 }
 
 onMounted(() => { if (isAdmin.value) { fetchAdminStats(); fetchLoginLogs() } })
@@ -347,7 +346,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
           :key="item.key"
           class="nav-item"
           :class="{ active: activeMenu === item.key }"
-          @click="activeMenu = item.key"
+          @click="router.push(item.to)"
         >
           <span class="nav-icon">{{ item.icon }}</span>
           <span class="nav-label">{{ item.label }}</span>
@@ -418,8 +417,8 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
             在线申报、实时模拟，轻松掌握综测进度。
           </p>
           <div class="welcome-actions">
-            <button class="w-btn primary" @click="activeMenu = 'submission'">开始填报</button>
-            <button class="w-btn ghost" @click="activeMenu = 'applications'">我的申请</button>
+            <button class="w-btn primary" @click="router.push('/student/submission')">开始填报</button>
+            <button class="w-btn ghost" @click="router.push('/student/applications')">我的申请</button>
           </div>
           <div class="welcome-motto">{{ motto }}</div>
         </div>
@@ -464,7 +463,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
       </div>
 
       <!-- 综测填报 -->
-      <Submission v-else-if="activeMenu === 'submission'" @back="activeMenu = 'welcome'" />
+      <Submission v-else-if="activeMenu === 'submission'" @back="router.push('/student/welcome')" />
 
       <!-- 我的申请 -->
       <MyApps v-else-if="activeMenu === 'applications'" />
