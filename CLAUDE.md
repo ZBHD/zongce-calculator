@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Always Follow
 
-- **涉及到前端修改、设计、重置类型任务是，必须调用front-design插件**
+- **涉及到前端修改、设计、重置类型任务时，必须先调用 `frontend-design` 插件**，再进行任何代码改动。触发条件包括但不限于：修改 `.vue` 文件的模板或样式部分、调整页面布局、重新设计 UI 组件、新增页面或面板、修改配色/字体/间距等视觉属性、添加或调整动效。纯后端逻辑、API、数据库、配置文件的改动不需要。**此规则不可跳过，无论改动大小。**
 - **所有新页面和页面内主要区块必须加入入场动效**，使用以下标准模式：
   ```css
   @keyframes pageFadeUp {
@@ -50,15 +50,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - **混合改动**（同时含 bug 修复和新功能）：分别处理，更新 `README.md` 功能简介、版本记录、更新日志（新增条目并标注版本号），同步修改 `Login.vue` 版本号，版本号只递增一次，在该版本中同时记录开发与bug修复
 - **部署方式**：通过以下流程部署：
   1. 本地修改完成后，`git add` + `git commit` + `git push` 推送到 GitHub
-  2. SSH 登录服务器后执行 `bash /www/wwwroot/zongce/deploy.sh`（脚本自动 pull、build、复制前端、重启后端）
+  2. SSH 登录服务器后执行 `bash /www/wwwroot/zongce/deploy.sh`（脚本自动 pull、强制重写 .env、build、复制前端、重启后端）
   3. **禁止用 scp 直接传文件**，统一走 git 流程
-  4. **服务器 `.env` 注意事项**：
-     - 服务器路径：`/www/wwwroot/zongce/server/.env`
-     - 已设置 `git update-index --skip-worktree server/.env`，git pull 不会覆盖它
-     - 若 `.env` 被意外覆盖，重新写入：`DB_PASSWORD=Z3UTdg3@FDVJO&B7PEteHDZe!ieS2YgemF`，`JWT_SECRET` 同值
-     - 写入后执行 `pm2 restart zongce-server --update-env`
-  5. **前端部署目录**：`/www/wwwroot/personal_website/project/zongce/`（由 deploy.sh 自动复制）
-  6. **Nginx 配置**：`/etc/nginx/sites-enabled/personal_website`，`/project/zongce/` location 已配置 SPA 刷新支持
+  4. **前端部署目录**：`/www/wwwroot/personal_website/project/zongce/`（由 deploy.sh 自动复制）
+  5. **Nginx 配置**：`/etc/nginx/sites-enabled/personal_website`，`/project/zongce/` location 已配置 SPA 刷新支持
+  6. **deploy.sh 设计原则**：脚本存于服务器 `/www/wwwroot/zongce/deploy.sh`，不提交到 git（含明文密码）。每次部署在 git pull 之后立即强制重写 `.env`，彻底避免 git stash 还原占位符导致数据库连接失败（ER_ACCESS_DENIED_ERROR）
+  7. **验证部署成功**：`pm2 logs zongce-server --lines 5 --nostream` 确认 out.log 有「服务器运行在」，error.log 中若有 ER_ACCESS_DENIED_ERROR 需看时间戳，若是历史记录则不影响当前运行
 
 ## Development Commands
 

@@ -124,17 +124,19 @@ async function fetchStudentScore() {
 onMounted(async () => {
   activeMenu.value = defaultMenu.value
   await fetchStudentScore()
-  try {
-    const role = user.value.role || ''
-    const cls = user.value.class_name || ''
-    const params = new URLSearchParams()
-    if (role) params.set('role', role)
-    if (cls) params.set('class', cls)
-    const { data: annData } = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:3000/api'}/announcements?${params}`)
-    if (annData.success) {
-      announcements.value = annData.data
-    }
-  } catch {}
+  if (!isAdmin.value) {
+    try {
+      const role = user.value.role || ''
+      const cls = user.value.class_name || ''
+      const params = new URLSearchParams()
+      if (role) params.set('role', role)
+      if (cls) params.set('class', cls)
+      const { data: annData } = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:3000/api'}/announcements?${params}`)
+      if (annData.success) {
+        announcements.value = annData.data
+      }
+    } catch {}
+  }
 })
 
 watch(activeMenu, (val) => {

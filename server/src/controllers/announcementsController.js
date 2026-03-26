@@ -50,7 +50,7 @@ async function list(req, res) {
       `SELECT a.id, a.title, a.content, a.priority,
               COALESCE(a.target_role, 'all') as target_role,
               a.target_class, a.starts_at, a.expires_at, a.created_at,
-              u.username as creator_name
+              u.name as creator_name
        FROM announcements a
        LEFT JOIN users u ON a.created_by = u.id
        ${where}
@@ -70,7 +70,7 @@ async function listAll(req, res) {
       `SELECT a.id, a.title, a.content, a.priority,
               COALESCE(a.target_role, 'all') as target_role,
               a.target_class, a.starts_at, a.expires_at, a.created_at,
-              u.username as creator_name
+              u.name as creator_name
        FROM announcements a
        LEFT JOIN users u ON a.created_by = u.id
        ORDER BY a.created_at DESC`
