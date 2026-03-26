@@ -147,3 +147,11 @@ pm2 restart zongce-server --update-env
 2. `VITE_API_URL` 改为相对路径 `/project/zongce/api`，vite.config.js 添加 proxy 使本地开发也能正确代理到 localhost:3000
 
 ---
+## v0.0.11
+## 2026-03-26 14:35:22
+
+**文件**：`client/src/views/Home.vue`
+**问题**：切换到管理员首页时无入场动效。根本原因：`<Transition name="page">` 的直接子元素 `.page-slot` 设置了 `display: contents`，该属性使元素不参与渲染盒模型，Vue Transition 无法对其应用 opacity/transform 过渡，pageFadeUp 动效也因元素未被真正销毁重建而不触发
+**解决**：将 `.page-slot` 改为 `display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%`，让 Transition 能正常作用，切换时动效完整触发
+
+---

@@ -1684,7 +1684,13 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 .ah-leg-4 { width: 14px; height: 14px; border-radius: 2px; background: rgba(200,57,43,0.85); border: 1px solid rgba(200,57,43,0.9); }
 
 /* ── 页面切换过渡 ── */
-.page-slot { display: contents; }
+.page-slot {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
 .page-enter-active {
   transition: opacity 0.32s cubic-bezier(0.22,1,0.36,1), transform 0.32s cubic-bezier(0.22,1,0.36,1);
 }
