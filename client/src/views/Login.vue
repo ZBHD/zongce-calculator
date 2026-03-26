@@ -146,7 +146,7 @@ async function handleChangePassword() {
         </div>
       </div>
 
-      <div class="year-badge">2026 · v0.0.11</div>
+      <div class="year-badge">2026 · v0.0.10</div>
     </div>
 
     <!-- 右侧登录区 -->

@@ -142,16 +142,10 @@ pm2 restart zongce-server --update-env
 **问题**：
 1. 路由改造为嵌套路由后所有页面白屏：嵌套路由要求父组件含 `<router-view>`，但 Home.vue 使用 v-if 内联渲染所有子面板，无 router-view，导致子路由匹配成功但内容无处渲染
 2. 生产环境所有列表加载失败（加载申请列表失败、加载用户列表失败等）：`VITE_API_URL=http://localhost:3000/api` 被 Vite 硬编码进构建产物，服务器端浏览器请求 localhost:3000 无法访问
+3. 切换到管理员首页时无入场动效：`.page-slot` 设置了 `display: contents`，导致 Vue Transition 无法对其应用过渡效果，pageFadeUp 动效也不触发
 **解决**：
 1. 路由回退为扁平结构，每个路径直接 component: Home，通过 `route.meta.panel` 驱动 activeMenu，URL 效果不变（/admin/dashboard、/student/welcome 等分角色路径保留）
 2. `VITE_API_URL` 改为相对路径 `/project/zongce/api`，vite.config.js 添加 proxy 使本地开发也能正确代理到 localhost:3000
-
----
-## v0.0.11
-## 2026-03-26 14:35:22
-
-**文件**：`client/src/views/Home.vue`
-**问题**：切换到管理员首页时无入场动效。根本原因：`<Transition name="page">` 的直接子元素 `.page-slot` 设置了 `display: contents`，该属性使元素不参与渲染盒模型，Vue Transition 无法对其应用 opacity/transform 过渡，pageFadeUp 动效也因元素未被真正销毁重建而不触发
-**解决**：将 `.page-slot` 改为 `display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%`，让 Transition 能正常作用，切换时动效完整触发
+3. `.page-slot` 改为 `display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%`，Transition 正常触发，动效恢复
 
 ---
