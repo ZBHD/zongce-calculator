@@ -268,7 +268,7 @@ function goAudit(tab) {
   router.push('/admin/audit')
 }
 
-onMounted(() => { if (isAdmin.value) { fetchAdminStats(); fetchLoginLogs() } })
+onMounted(() => { if (isAdmin.value) { fetchAdminStats(); fetchLoginLogs(); fetchAnnouncements(); fetchClassList() } })
 
 function logout() {
   ElMessageBox.confirm('确定要退出登录吗？', '提示', {

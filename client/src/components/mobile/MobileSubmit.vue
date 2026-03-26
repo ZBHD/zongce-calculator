@@ -142,13 +142,26 @@ async function submitAll() {
       if (isCadreCat(l2)) {
         const cs = cadreState.value[l2.id]
         if (!cs) continue
+        let cadreTotal = 0
         for (const grp of CADRE_GROUPS) {
           const selId = cs.selected[grp.key]
           if (!selId) continue
           if (submittedMetricIds.value.has(selId) || approvedMetricIds.value.has(selId)) continue
           const m = l2.metrics.find(x => x.id === selId)
           if (!m) continue
-          const scoreClaimed = m.score_value ? parseFloat(m.score_value) : null
+          cadreTotal += parseFloat(m.score_value || 0)
+        }
+        const cadreCap = 10
+        let remaining = cadreCap
+        for (const grp of CADRE_GROUPS) {
+          const selId = cs.selected[grp.key]
+          if (!selId) continue
+          if (submittedMetricIds.value.has(selId) || approvedMetricIds.value.has(selId)) continue
+          const m = l2.metrics.find(x => x.id === selId)
+          if (!m) continue
+          const sv = parseFloat(m.score_value || 0)
+          const scoreClaimed = parseFloat(Math.min(sv, remaining).toFixed(2))
+          remaining -= scoreClaimed
           const fs = formState.value[m.id]
           toSubmit.push({ metric_id: m.id, semester_id: SEMESTER_ID.value, score_claimed: scoreClaimed, attachment_urls: fs?.uploadUrls || [], extra_data: { count: 1 } })
         }
@@ -259,6 +272,16 @@ onUnmounted(() => clearInterval(timer))
 
                 <!-- 学生干部：分组单选 -->
                 <template v-if="isCadreCat(l2) && cadreState[l2.id]">
+                  <div class="msub-cadre-total">
+                    <span>已选合计</span>
+                    <span class="msub-cadre-total-score">
+                      {{ CADRE_GROUPS.reduce((s, grp) => {
+                        const selId = cadreState[l2.id].selected[grp.key]
+                        const m = selId ? l2.metrics.find(x => x.id === selId) : null
+                        return s + (m ? parseFloat(m.score_value || 0) : 0)
+                      }, 0).toFixed(1) }} / 10 分
+                    </span>
+                  </div>
                   <div v-for="grp in CADRE_GROUPS" :key="grp.key" class="msub-cadre-group">
                     <button class="msub-cadre-group-head" @click="cadreState[l2.id].expanded[grp.key] = !cadreState[l2.id].expanded[grp.key]">
                       <span class="msub-cadre-group-label">{{ grp.label }}</span>
@@ -597,6 +620,12 @@ onUnmounted(() => clearInterval(timer))
 .msub-submit-btn:not(:disabled):active { transform: scale(0.96); }
 
 /* 学生干部分组 */
+.msub-cadre-total {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 14px; margin-bottom: 4px;
+  font-size: 12px; color: var(--m-text-muted);
+}
+.msub-cadre-total-score { font-weight: 600; color: var(--m-accent); }
 .msub-cadre-group {
   border-radius: 10px;
   background: var(--m-bg);
