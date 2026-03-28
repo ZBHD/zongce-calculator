@@ -1,3 +1,60 @@
+## v0.0.13
+## 2026-03-28 05:31:45
+
+**文件**：`client/src/components/MyApps.vue`、`client/src/views/Audit.vue`、`client/src/components/CollegeAudit.vue`、`client/src/components/SchoolAudit.vue`、`client/src/components/mobile/MobileApps.vue`、`client/src/components/mobile/CounselorMobileConfirm.vue`、`server/src/routes/appeals.js`、`server/src/routes/export.js`、`server/src/routes/report.js`
+
+**问题 1（UI）**：各下载按钮内图标与文字垂直错位，视觉不一致
+**解决**：将所有下载按钮的伪元素 SVG 替换为内联 SVG，配合 `display:inline-flex; align-items:center; gap:5px` 实现精准垂直居中，统一 `dl-icon` 尺寸 12-13px，`flex-shrink:0`
+
+**问题 2（权限 Bug）**：`appeals.js` 使用旧角色名 `admin`，导致 `school_admin` 和 `counselor` 无法处理申诉
+**解决**：`requireRole('admin', 'class_committee')` → `requireRole('school_admin', 'counselor', 'class_committee')`
+
+**问题 3（权限 Bug）**：`export.js` ranking/academic 路由含无效角色名 `admin`
+**解决**：移除两条导出路由中的 `'admin'`
+
+**问题 4（权限 Bug）**：`report.js` 报告权限判断为 `role !== 'admin'`，导致 `school_admin` 无法查看他人报告
+**解决**：`role !== 'admin'` → `role !== 'school_admin'`
+
+---
+
+## v0.0.12
+## 2026-03-27 03:02:41
+
+**文件**：`client/src/views/MobileApp.vue`、`client/src/components/mobile/MobileHome.vue`、`client/src/components/mobile/MobileApps.vue`、`client/src/components/mobile/MobileSubmit.vue`、`client/src/components/mobile/MobileSimulate.vue`、`client/src/components/mobile/CommitteeHome.vue`（手机班委端）、`client/src/components/mobile/CounselorMobileHome.vue`、`client/src/components/SchoolHome.vue`、`client/src/components/CollegeHome.vue`、`client/src/components/CounselorHome.vue`、`client/src/components/CommitteeHome.vue`、`client/src/components/CommitteeSubmit.vue`、`client/src/components/CounselorConfirm.vue`、`client/src/components/CollegesManage.vue`、`client/src/components/CounselorClassesManage.vue`、`client/src/components/AnnouncementsManage.vue`、`client/src/components/WorkflowProgress.vue`、`client/src/components/SchoolAudit.vue`、`client/src/components/CollegeAudit.vue`、`client/src/router/index.js`、`server/src/index.js`、`server/src/controllers/applicationsController.js`、`server/src/controllers/usersController.js`、`server/src/controllers/exportController.js`、`server/src/middleware/upload.js`
+
+**新功能（架构升级：双端→五端）**：
+1. **学生手机端**（MobileApp.vue）：完整上线，含首页综测总览、填报申报（学生干部分组单选+上限约束）、申请记录时间线（含审批人）、申诉功能、成绩模拟、退出登录
+2. **班委手机端**（CommitteeMobileHome/Audit/Me）：独立手机端首页，含待审/申诉/已审三 Tab 审核列表、个人信息页
+3. **辅导员手机端**（CounselorMobileHome）：辅导员专属手机端，查看各班汇总进度并一键确认
+4. **学院管理端**（CollegeHome/CollegeAudit）：学院管理员独立首页，管辖学院内用户管理、综测导出
+5. **校级管理端**（SchoolHome/SchoolAudit）：全校级首页，跨学院统计、学院管理、辅导员班级分配
+6. **工作流进度**（WorkflowProgress）：可视化五阶段流转（填报中→班委提交→辅导员确认→学院提交→完成）
+7. **辅导员确认**（CounselorConfirm）：辅导员查看各班申报状态并一键确认或退回
+8. **班委提交**（CommitteeSubmit）：班委汇总本班申报后提交给辅导员
+9. **学院管理**（CollegesManage）：学院 CRUD 管理
+10. **辅导员班级管理**（CounselorClassesManage）：为辅导员分配管辖班级
+11. **公告管理独立面板**（AnnouncementsManage）：发布/删除公告，支持定向推送角色/班级
+12. 附件上传扩展支持 HEIC/WebP 格式
+
+**安全加固（CRITICAL×7 + HIGH×14 共 21 项）**：
+1. CORS 改为 ALLOWED_ORIGINS 环境变量白名单，禁止任意域跨域读取
+2. 登录接口加 express-rate-limit（15分钟/10次），防暴力破解
+3. GET /applications/:id 加行级所有权校验，防 IDOR 枚举他人申请
+4. 申报提交 score_claimed 加范围校验（0 ~ metrics.max_score）
+5. 班委自审检查改为无条件执行，修复空实现绕过
+6. batchReview() 加 JOIN users 班级/学院归属校验，防越权批量审核
+7. remove() 加班委班级归属校验，防越权删除
+8. exportController 导出报告角色判断修正（'admin'→正确角色集合）
+9. 所有附件路径加 path.resolve + startsWith 路径穿越防护
+10. 前端 4 文件 token 改为函数形式，刷新后令牌即时生效
+11. resolveUrl 加同源校验，防开放重定向
+12. route.query.tab 加白名单过滤
+13. college_admin 跨学院保护与角色白名单，防权限提升至 school_admin
+14. batchImport() 按调用者角色限制可创建角色
+15. 健康检查接口隐藏数据库错误详情
+
+---
+
 ## v0.0.11
 ## 2026-03-26 23:05:43
 

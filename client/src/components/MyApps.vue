@@ -10,6 +10,8 @@ const token = localStorage.getItem('token')
 const myApps = ref([])
 const loading = ref(false)
 const revoking = ref(null)
+const semId = ref(null)
+const pdfDownloading = ref(false)
 
 // 时间线
 const timelineVisible = ref(false)
@@ -64,7 +66,15 @@ async function loadApps() {
   if (!user.id) return
   loading.value = true
   try {
-    const { data } = await axios.get(`${API}/applications?user_id=${user.id}`, {
+    const semRes = await axios.get(`${API}/semesters/active`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => ({ data: {} }))
+    const _semId = semRes.data?.data?.id
+    semId.value = _semId ?? null
+    const url = _semId
+      ? `${API}/applications?user_id=${user.id}&semester_id=${_semId}`
+      : `${API}/applications?user_id=${user.id}`
+    const { data } = await axios.get(url, {
       headers: { Authorization: `Bearer ${token}` },
     })
     myApps.value = data.data
@@ -112,6 +122,27 @@ async function openTimeline(app) {
   }
 }
 
+async function downloadPDF() {
+  if (!semId.value) { ElMessage.warning('暂无活跃学期'); return }
+  pdfDownloading.value = true
+  try {
+    const res = await axios.get(
+      `${API}/export/report/${user.id}/${semId.value}`,
+      { headers: { Authorization: `Bearer ${token}` }, responseType: 'blob' }
+    )
+    const url = URL.createObjectURL(res.data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `综测报告.pdf`
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch {
+    ElMessage.error('下载失败，请稍后重试')
+  } finally {
+    pdfDownloading.value = false
+  }
+}
+
 onMounted(loadApps)
 </script>
 
@@ -120,6 +151,16 @@ onMounted(loadApps)
     <div class="panel-head">
       <span class="panel-title">我的申请记录</span>
       <span class="panel-sub">查看申报状态、发起申诉或撤回待审核申请</span>
+      <button
+        class="pdf-dl-btn"
+        :disabled="pdfDownloading || !semId"
+        @click="downloadPDF"
+      >
+        <svg v-if="!pdfDownloading" class="dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        {{ pdfDownloading ? '生成中…' : '下载综测报告' }}
+      </button>
     </div>
     <div class="divider"></div>
 
@@ -237,6 +278,31 @@ onMounted(loadApps)
 
 .panel { padding: 40px 48px; font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
 .panel-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 20px; }
+.pdf-dl-btn {
+  margin-left: auto;
+  padding: 6px 14px 6px 11px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent);
+  background: transparent;
+  border: 1.5px solid var(--accent);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1;
+}
+.pdf-dl-btn .dl-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  display: block;
+}
+.pdf-dl-btn:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.pdf-dl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .panel-sub { font-size: 12px; color: var(--text-faint); letter-spacing: 0.5px; }
 .report-btn {
   margin-left: auto;

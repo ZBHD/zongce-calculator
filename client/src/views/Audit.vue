@@ -5,11 +5,23 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 const baseUrl = API.startsWith('http') ? API.replace('/api', '') : API.replace('/api', '')
-const resolveUrl = (url) => url.startsWith('http') ? url : baseUrl + url
-const token = localStorage.getItem('token')
-const axiosAuth = axios.create({
-  baseURL: API,
-  headers: { Authorization: `Bearer ${token}` },
+const resolveUrl = (url) => {
+  if (!url) return ''
+  if (url.startsWith('http')) {
+    try {
+      const u = new URL(url)
+      const base = new URL(baseUrl)
+      if (u.origin !== base.origin) return ''
+    } catch { return '' }
+    return url
+  }
+  return baseUrl + url
+}
+const token = () => localStorage.getItem('token')
+const axiosAuth = axios.create({ baseURL: API })
+axiosAuth.interceptors.request.use(cfg => {
+  cfg.headers.Authorization = `Bearer ${token()}`
+  return cfg
 })
 
 const auditInitTab = inject('auditInitTab', ref('pending'))
@@ -44,15 +56,18 @@ async function loadActiveSemester() {
   try {
     const { data } = await axiosAuth.get('/semesters/active')
     if (data.data?.id) activeSemesterId.value = data.data.id
-  } catch {}
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
+const user = JSON.parse(localStorage.getItem('user') || '{}')
+const isCommittee = user.role === 'class_committee'
+
 const classList = ref([])
 
 async function loadClasses() {
   try {
     const { data } = await axiosAuth.get('/users/classes')
     classList.value = data.data || []
-  } catch {}
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
 
 async function exportMaterials() {
@@ -270,17 +285,20 @@ async function postAnnouncement() {
         <div class="audit-sub">待审核 {{ pendingList.length }} 条 · 已审批 {{ reviewedList.length }} 条</div>
       </div>
       <div class="head-actions">
-        <select v-model="rankingClass" class="class-select">
+        <select v-if="!isCommittee" v-model="rankingClass" class="class-select">
           <option value="">全部班级</option>
           <option v-for="c in classList" :key="c" :value="c">{{ c }}</option>
         </select>
         <button class="hact-btn hact-export" :disabled="exportingRanking" @click="exportRanking('ranking')">
+          <svg v-if="!exportingRanking" class="hact-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           {{ exportingRanking ? '导出中…' : '导出综测排名' }}
         </button>
         <button class="hact-btn hact-export" :disabled="exportingAcademic" @click="exportRanking('academic')">
+          <svg v-if="!exportingAcademic" class="hact-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           {{ exportingAcademic ? '导出中…' : '导出学习成绩排名' }}
         </button>
         <button class="hact-btn hact-export" :class="{ done: exported }" @click="exportMaterials" :disabled="exporting">
+          <svg v-if="!exporting && !exported" class="hact-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           {{ exporting ? '打包中…' : exported ? '✓ 已下载' : '导出佐证材料' }}
         </button>
         <button class="hact-btn hact-refresh" @click="fetchAll" :disabled="loading">
@@ -514,6 +532,16 @@ async function postAnnouncement() {
   letter-spacing: 0.3px;
   transition: all 0.15s ease;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1;
+}
+.hact-dl-icon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  display: block;
 }
 .hact-export {
   background: #fff;

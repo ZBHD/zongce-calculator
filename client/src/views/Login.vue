@@ -1,5 +1,6 @@
 <script setup>
 import { ref, reactive } from 'vue'
+import BeianFooter from '../components/BeianFooter.vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
@@ -41,10 +42,12 @@ async function handleLogin() {
       localStorage.setItem('token', data.token)
       localStorage.setItem('user', JSON.stringify(data.user))
       ElMessage.success('登录成功')
-      const isAdmin = ['admin', 'class_committee'].includes(data.user.role)
+      const role = data.user.role
       const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768
-      if (!isAdmin && isMobile) { router.push('/m/home'); return }
-      router.push(isAdmin ? '/admin/dashboard' : '/student/welcome')
+      const ROLE_HOME_MOBILE = { student: '/m/home', class_committee: '/m/committee/home', counselor: '/m/counselor/home' }
+      const ROLE_HOME = { student: '/student/welcome', class_committee: '/committee/dashboard', counselor: '/counselor/dashboard', college_admin: '/college/dashboard', school_admin: '/school/dashboard' }
+      if (isMobile && ROLE_HOME_MOBILE[role]) { router.push(ROLE_HOME_MOBILE[role]); return }
+      router.push(ROLE_HOME[role] || '/student/welcome')
     }
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '服务器错误，请检查后端是否启动')
@@ -79,18 +82,21 @@ async function handleChangePassword() {
   }
   pwdLoading.value = true
   try {
-    await axios.post(`${API}/auth/change-password`,
+    const cpRes = await axios.post(`${API}/auth/change-password`,
       { user_id: pendingUserId, new_password: pwdForm.new_password },
       { headers: { Authorization: `Bearer ${pendingToken}` } }
     )
-    localStorage.setItem('token', pendingToken)
+    const finalToken = cpRes.data?.token || pendingToken
+    localStorage.setItem('token', finalToken)
     localStorage.setItem('user', JSON.stringify(pendingUser))
     ElMessage.success('密码已更新，欢迎使用')
     pwdDialog.value = false
-    const isAdmin = ['admin', 'class_committee'].includes(pendingUser.role)
+    const role = pendingUser.role
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768
-    if (!isAdmin && isMobile) { router.push('/m/home'); return }
-    router.push(isAdmin ? '/admin/dashboard' : '/student/welcome')
+    const ROLE_HOME_MOBILE = { student: '/m/home', class_committee: '/m/committee/home', counselor: '/m/counselor/home' }
+    const ROLE_HOME = { student: '/student/welcome', class_committee: '/committee/dashboard', counselor: '/counselor/dashboard', college_admin: '/college/dashboard', school_admin: '/school/dashboard' }
+    if (isMobile && ROLE_HOME_MOBILE[role]) { router.push(ROLE_HOME_MOBILE[role]); return }
+    router.push(ROLE_HOME[role] || '/student/welcome')
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '修改失败')
   } finally {
@@ -150,7 +156,7 @@ async function handleChangePassword() {
         </div>
       </div>
 
-      <div class="year-badge">2026 · v0.0.11</div>
+      <div class="year-badge">2026 · v0.0.13</div>
     </div>
 
     <!-- 右侧登录区 -->
@@ -193,6 +199,7 @@ async function handleChangePassword() {
         </button>
 
       </div>
+      <BeianFooter class="login-beian" />
     </div>
 
     <!-- 首次登录改密弹窗 -->
@@ -235,6 +242,12 @@ async function handleChangePassword() {
   min-height: 100vh;
   background: var(--bg);
   font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.login-beian {
+  position: absolute;
+  bottom: 20px;
+  left: 0;
+  right: 0;
 }
 
 /* ── 左侧 ── */
@@ -345,10 +358,12 @@ async function handleChangePassword() {
 .login-right {
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 60px 48px;
+  padding: 60px 48px 40px;
   background: var(--bg);
+  position: relative;
   animation: fadeIn 0.5s ease 0.15s both;
 }
 @keyframes fadeIn {
