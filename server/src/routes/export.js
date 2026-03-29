@@ -1,7 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { exportMaterials, exportReport, exportCollegePackage, exportCounselorPackage, exportCounselorClassPackage, exportCollegeClassPackage } = require('../controllers/exportController');
-const { exportRanking, exportAcademic } = require('../controllers/exportRankingController');
+const { exportMaterials, exportReport, exportCollegePackage, exportCounselorPackage, exportCounselorClassPackage, exportCollegeClassPackage, exportRanking, exportAcademic } = require('../controllers/exportController');
 const { requireAuth, requireRole } = require('../middleware/auth');
 
 router.use(requireAuth);

@@ -43,7 +43,9 @@ async function exportMaterials(req, res) {
       for (const url of urls) {
         // url 格式：/uploads/filename.ext
         const filename = path.basename(url);
-        const filePath = path.join(UPLOADS_DIR, filename);
+        const filePath = path.resolve(UPLOADS_DIR, filename);
+        // 防路径穿越：确保文件在 UPLOADS_DIR 内
+        if (!filePath.startsWith(path.resolve(UPLOADS_DIR) + path.sep) && filePath !== path.resolve(UPLOADS_DIR)) continue;
         if (!fs.existsSync(filePath)) continue;
         archive.file(filePath, { name: `${folderName}/${filename}` });
       }
@@ -70,9 +72,30 @@ async function exportReport(req, res) {
     const requesterId = req.user.id;
     const requesterRole = req.user.role;
 
-    // 权限：本人或 admin
-    if (String(requesterId) !== String(userId) && requesterRole !== 'admin') {
-      return res.status(403).json({ success: false, message: '权限不足' });
+    // 权限：本人或管理员角色，且管理员只能访问其管辖范围内的学生
+    if (String(requesterId) !== String(userId)) {
+      if (!['school_admin', 'college_admin', 'counselor', 'class_committee'].includes(requesterRole)) {
+        return res.status(403).json({ success: false, message: '权限不足' });
+      }
+      // 查目标学生班级
+      const [[targetUser]] = await pool.query('SELECT class_name, college_id FROM users WHERE id=?', [userId]);
+      if (!targetUser) return res.status(404).json({ success: false, message: '用户不存在' });
+      if (requesterRole === 'class_committee') {
+        if (targetUser.class_name !== req.user.class_name) {
+          return res.status(403).json({ success: false, message: '只能查看本班学生的报告' });
+        }
+      } else if (requesterRole === 'counselor') {
+        const [[cc]] = await pool.query(
+          'SELECT id FROM counselor_classes WHERE counselor_id=? AND class_name=?',
+          [req.user.id, targetUser.class_name]
+        );
+        if (!cc) return res.status(403).json({ success: false, message: '只能查看管辖班级学生的报告' });
+      } else if (requesterRole === 'college_admin') {
+        const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+        if (targetUser.college_id !== caller.college_id) {
+          return res.status(403).json({ success: false, message: '只能查看本学院学生的报告' });
+        }
+      }
     }
 
     // 查学生基本信息
@@ -139,8 +162,13 @@ async function exportReport(req, res) {
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
     doc.pipe(res);
 
-    // 注册中文字体（若无则用默认字体）
-    // doc.registerFont('NotoSans', 'path/to/NotoSansSC.ttf');
+    // 注册中文字体
+    const fontPath = require('path').join(__dirname, '../assets/fonts/simhei.ttf');
+    const fs = require('fs');
+    if (fs.existsSync(fontPath)) {
+      doc.registerFont('SimHei', fontPath);
+      doc.font('SimHei');
+    }
 
     doc.fontSize(18).text(`综合测评报告`, { align: 'center' });
     doc.fontSize(12).text(`${semName}`, { align: 'center' });
@@ -178,4 +206,349 @@ async function exportReport(req, res) {
   }
 }
 
-module.exports = { exportMaterials, exportReport };
+// 通用：生成某班综测排名xlsx buffer
+async function buildRankingBuffer(semesterId, className) {
+  const ExcelJS = require('exceljs');
+  const [semRows] = await pool.query('SELECT name FROM semesters WHERE id=?', [semesterId]);
+  const semName = semRows.length ? semRows[0].name : `学期${semesterId}`;
+  let sql = `SELECT u.id AS user_id, u.student_id, u.name AS student_name, u.class_name,
+      mc1.name AS cat1_name, SUM(COALESCE(a.score_approved, a.score_claimed)) AS cat_score
+     FROM applications a
+     JOIN users u ON a.user_id = u.id
+     JOIN metrics m ON a.metric_id = m.id
+     JOIN metric_categories mc2 ON m.category_id = mc2.id
+     JOIN metric_categories mc1 ON mc2.parent_id = mc1.id
+     WHERE a.semester_id=? AND a.status='approved' AND u.class_name=?
+     GROUP BY u.id, mc1.name`;
+  const [scoreRows] = await pool.query(sql, [semesterId, className]);
+  const studentMap = {};
+  for (const row of scoreRows) {
+    if (!studentMap[row.user_id]) studentMap[row.user_id] = { student_id: row.student_id, name: row.student_name, class_name: row.class_name || '', academic: 0, moral: 0, physical: 0 };
+    const s = parseFloat(row.cat_score) || 0;
+    if (row.cat1_name === '学习成绩') studentMap[row.user_id].academic = Math.min(s, 60);
+    else if (row.cat1_name === '思想道德素质') studentMap[row.user_id].moral = Math.min(s, 25);
+    else if (row.cat1_name === '体美劳素质') studentMap[row.user_id].physical = Math.min(s, 15);
+  }
+  const sorted = Object.values(studentMap).map(s => ({ ...s, total: Math.round((s.academic + s.moral + s.physical) * 100) / 100 })).sort((a, b) => b.total - a.total);
+  sorted.forEach((s, i) => { s.rank = i + 1; });
+  const students = sorted.slice().sort((a, b) => a.student_id.localeCompare(b.student_id));
+  const workbook = new ExcelJS.Workbook();
+  const ws = workbook.addWorksheet('综合成绩');
+  ws.mergeCells('A1:H1');
+  const t = ws.getCell('A1'); t.value = `${semName} ${className} 综合测评成绩表`; t.font = { bold: true, size: 13 }; t.alignment = { horizontal: 'center' };
+  ws.getRow(1).height = 36;
+  ws.getRow(2).values = ['序号','学号','姓名','班级','学习成绩','思想道德','体美劳','总分','排名'];
+  ws.getRow(2).font = { bold: true };
+  students.forEach((s, i) => ws.addRow([i+1, s.student_id, s.name, s.class_name, s.academic, s.moral, s.physical, s.total, s.rank]));
+  return workbook.xlsx.writeBuffer();
+}
+
+// 通用：生成某班学习成绩排名xlsx buffer
+async function buildAcademicBuffer(semesterId, className) {
+  const ExcelJS = require('exceljs');
+  const [semRows] = await pool.query('SELECT name FROM semesters WHERE id=?', [semesterId]);
+  const semName = semRows.length ? semRows[0].name : `学期${semesterId}`;
+  const [rows] = await pool.query(
+    `SELECT u.student_id, u.name AS student_name, SUM(COALESCE(a.score_approved, a.score_claimed)) AS academic_total
+     FROM applications a JOIN users u ON a.user_id=u.id JOIN metrics m ON a.metric_id=m.id
+     JOIN metric_categories mc2 ON m.category_id=mc2.id JOIN metric_categories mc1 ON mc2.parent_id=mc1.id
+     WHERE a.semester_id=? AND a.status='approved' AND mc1.name='学习成绩' AND u.class_name=?
+     GROUP BY u.id ORDER BY u.student_id`, [semesterId, className]);
+  const allSorted = [...rows].sort((a,b)=>(parseFloat(b.academic_total)||0)-(parseFloat(a.academic_total)||0));
+  const rankMap = {}; allSorted.forEach((s,i)=>{ rankMap[s.student_id]=i+1; });
+  const workbook = new ExcelJS.Workbook();
+  const ws = workbook.addWorksheet('学习成绩');
+  ws.mergeCells('A1:E1');
+  const t = ws.getCell('A1'); t.value = `${semName} ${className} 学习成绩排名`; t.font = { bold: true, size: 13 }; t.alignment = { horizontal: 'center' };
+  ws.getRow(1).height = 36;
+  ws.getRow(2).values = ['序号','学号','姓名','总计','排名']; ws.getRow(2).font = { bold: true };
+  rows.forEach((s,i)=>ws.addRow([i+1, s.student_id, s.student_name, parseFloat(s.academic_total)||0, rankMap[s.student_id]]));
+  return workbook.xlsx.writeBuffer();
+}
+
+// GET /api/export/college-package/:semesterId
+// 院学工办：将本学院所有班级材料打包，结构：学院名/年级/班级/（综测排名.xlsx + 学习成绩.xlsx + 佐证材料/）
+async function exportCollegePackage(req, res) {
+  try {
+    const { semesterId } = req.params;
+    // 从DB重查学院信息（防旧token）；school_admin 可通过 ?college_id= 指定学院
+    const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+    const colId = req.query.college_id ? parseInt(req.query.college_id) : (caller?.college_id ?? req.user.college_id);
+    const [[college]] = await pool.query('SELECT name FROM colleges WHERE id=?', [colId]);
+    const collegeName = college?.name || `学院${colId}`;
+
+    // 获取本学院所有班级
+    const [classRows] = await pool.query(
+      `SELECT DISTINCT class_name FROM users WHERE college_id=? AND class_name IS NOT NULL AND class_name!='' AND class_name NOT IN (SELECT name FROM colleges) ORDER BY class_name`,
+      [colId]
+    );
+    const classes = classRows.map(r => r.class_name);
+
+    // 获取本学院所有附件
+    const [attachRows] = await pool.query(
+      `SELECT a.attachment_urls, m.name AS metric_name, u.student_id, u.name AS student_name, u.class_name
+       FROM applications a
+       JOIN users u ON a.user_id=u.id
+       JOIN metrics m ON a.metric_id=m.id
+       WHERE a.semester_id=? AND a.status='approved' AND u.college_id=?
+         AND a.attachment_urls IS NOT NULL AND a.attachment_urls!='null' AND a.attachment_urls!='[]'`,
+      [semesterId, colId]
+    );
+
+    const filename = encodeURIComponent(`${collegeName}_综测材料包.zip`);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
+
+    const archive = archiver('zip', { zlib: { level: 6 } });
+    archive.on('error', err => { throw err; });
+    archive.pipe(res);
+
+    for (const className of classes) {
+      // 从班级名提取年级（前4个数字，如2201→2022级，取前两位加20）
+      const gradeMatch = className.match(/(\d{2})(\d{2})/);
+      const grade = gradeMatch ? `20${gradeMatch[1]}级` : '其他年级';
+      const prefix = `${collegeName}/${grade}/${className}`;
+
+      // 综测排名xlsx
+      try {
+        const buf = await buildRankingBuffer(semesterId, className);
+        archive.append(buf, { name: `${prefix}/${className}_综测排名.xlsx` });
+      } catch {}
+
+      // 学习成绩xlsx
+      try {
+        const buf = await buildAcademicBuffer(semesterId, className);
+        archive.append(buf, { name: `${prefix}/${className}_学习成绩排名.xlsx` });
+      } catch {}
+
+      // 佐证材料
+      const classAttach = attachRows.filter(r => r.class_name === className);
+      for (const row of classAttach) {
+        let urls;
+        try { urls = Array.isArray(row.attachment_urls) ? row.attachment_urls : JSON.parse(row.attachment_urls); } catch { continue; }
+        if (!Array.isArray(urls) || !urls.length) continue;
+        for (const url of urls) {
+          const fname = path.basename(url);
+          const fpath = path.resolve(UPLOADS_DIR, fname);
+          if (!fpath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) continue;
+          if (!fs.existsSync(fpath)) continue;
+          archive.file(fpath, { name: `${prefix}/佐证材料/${row.student_id}-${row.student_name}/${row.metric_name}/${fname}` });
+        }
+      }
+    }
+
+    await archive.finalize();
+  } catch (e) {
+    if (!res.headersSent) res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// GET /api/export/counselor-package/:semesterId
+// 辅导员：将自己管辖所有班级材料打包，结构：班级/（综测排名.xlsx + 学习成绩.xlsx + 佐证材料/）
+async function exportCounselorPackage(req, res) {
+  try {
+    const { semesterId } = req.params;
+    const [ccRows] = await pool.query('SELECT class_name FROM counselor_classes WHERE counselor_id=?', [req.user.id]);
+    const classes = ccRows.map(r => r.class_name);
+    if (!classes.length) return res.status(400).json({ success: false, message: '暂无管辖班级' });
+
+    const [attachRows] = await pool.query(
+      `SELECT a.attachment_urls, m.name AS metric_name, u.student_id, u.name AS student_name, u.class_name
+       FROM applications a
+       JOIN users u ON a.user_id=u.id
+       JOIN metrics m ON a.metric_id=m.id
+       WHERE a.semester_id=? AND a.status='approved' AND u.class_name IN (${classes.map(()=>'?').join(',')})
+         AND a.attachment_urls IS NOT NULL AND a.attachment_urls!='null' AND a.attachment_urls!='[]'`,
+      [semesterId, ...classes]
+    );
+
+    const counselorName = req.user.name || `辅导员${req.user.id}`;
+    const filename = encodeURIComponent(`${counselorName}_班级材料包.zip`);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
+
+    const archive = archiver('zip', { zlib: { level: 6 } });
+    archive.on('error', err => { throw err; });
+    archive.pipe(res);
+
+    for (const className of classes) {
+      try {
+        const buf = await buildRankingBuffer(semesterId, className);
+        archive.append(buf, { name: `${className}/${className}_综测排名.xlsx` });
+      } catch {}
+      try {
+        const buf = await buildAcademicBuffer(semesterId, className);
+        archive.append(buf, { name: `${className}/${className}_学习成绩排名.xlsx` });
+      } catch {}
+      const classAttach = attachRows.filter(r => r.class_name === className);
+      for (const row of classAttach) {
+        let urls;
+        try { urls = Array.isArray(row.attachment_urls) ? row.attachment_urls : JSON.parse(row.attachment_urls); } catch { continue; }
+        if (!Array.isArray(urls) || !urls.length) continue;
+        for (const url of urls) {
+          const fname = path.basename(url);
+          const fpath = path.resolve(UPLOADS_DIR, fname);
+          if (!fpath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) continue;
+          if (!fs.existsSync(fpath)) continue;
+          archive.file(fpath, { name: `${className}/佐证材料/${row.student_id}-${row.student_name}/${row.metric_name}/${fname}` });
+        }
+      }
+    }
+
+    await archive.finalize();
+  } catch (e) {
+    if (!res.headersSent) res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// GET /api/export/college-class-package/:semesterId?class_name=
+// 院学工办：下载单个班级材料包（验证班级归属本学院）
+async function exportCollegeClassPackage(req, res) {
+  try {
+    const { semesterId } = req.params;
+    const { class_name } = req.query;
+    if (!class_name) return res.status(400).json({ success: false, message: '缺少 class_name 参数' });
+
+    // 验证班级属于该学院
+    const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+    const colId = caller?.college_id ?? req.user.college_id;
+    const [[check]] = await pool.query(
+      'SELECT id FROM users WHERE class_name=? AND college_id=? LIMIT 1',
+      [class_name, colId]
+    );
+    if (!check) return res.status(403).json({ success: false, message: '该班级不属于本学院' });
+
+    const [attachRows] = await pool.query(
+      `SELECT a.attachment_urls, m.name AS metric_name, u.student_id, u.name AS student_name
+       FROM applications a
+       JOIN users u ON a.user_id=u.id
+       JOIN metrics m ON a.metric_id=m.id
+       WHERE a.semester_id=? AND a.status='approved' AND u.class_name=?
+         AND a.attachment_urls IS NOT NULL AND a.attachment_urls!='null' AND a.attachment_urls!='[]'`,
+      [semesterId, class_name]
+    );
+
+    const filename = encodeURIComponent(`${class_name}_材料包.zip`);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
+
+    const archive = archiver('zip', { zlib: { level: 6 } });
+    archive.on('error', err => { throw err; });
+    archive.pipe(res);
+
+    try {
+      const buf = await buildRankingBuffer(semesterId, class_name);
+      archive.append(buf, { name: `${class_name}_综测排名.xlsx` });
+    } catch {}
+    try {
+      const buf = await buildAcademicBuffer(semesterId, class_name);
+      archive.append(buf, { name: `${class_name}_学习成绩排名.xlsx` });
+    } catch {}
+    for (const row of attachRows) {
+      let urls;
+      try { urls = Array.isArray(row.attachment_urls) ? row.attachment_urls : JSON.parse(row.attachment_urls); } catch { continue; }
+      if (!Array.isArray(urls) || !urls.length) continue;
+      for (const url of urls) {
+        const fname = path.basename(url);
+        const fpath = path.resolve(UPLOADS_DIR, fname);
+        if (!fpath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) continue;
+        if (!fs.existsSync(fpath)) continue;
+        archive.file(fpath, { name: `佐证材料/${row.student_id}-${row.student_name}/${row.metric_name}/${fname}` });
+      }
+    }
+
+    await archive.finalize();
+  } catch (e) {
+    if (!res.headersSent) res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// GET /api/export/counselor-class-package/:semesterId?class_name=
+// 辅导员：下载单个班级材料包
+async function exportCounselorClassPackage(req, res) {
+  try {
+    const { semesterId } = req.params;
+    const { class_name } = req.query;
+    if (!class_name) return res.status(400).json({ success: false, message: '缺少 class_name 参数' });
+    // 验证该班在辅导员管辖范围内
+    const [[cc]] = await pool.query(
+      'SELECT id FROM counselor_classes WHERE counselor_id=? AND class_name=?',
+      [req.user.id, class_name]
+    );
+    if (!cc) return res.status(403).json({ success: false, message: '该班级不在你的管辖范围内' });
+
+    const [attachRows] = await pool.query(
+      `SELECT a.attachment_urls, m.name AS metric_name, u.student_id, u.name AS student_name
+       FROM applications a
+       JOIN users u ON a.user_id=u.id
+       JOIN metrics m ON a.metric_id=m.id
+       WHERE a.semester_id=? AND a.status='approved' AND u.class_name=?
+         AND a.attachment_urls IS NOT NULL AND a.attachment_urls!='null' AND a.attachment_urls!='[]'`,
+      [semesterId, class_name]
+    );
+
+    const filename = encodeURIComponent(`${class_name}_材料包.zip`);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${filename}`);
+
+    const archive = archiver('zip', { zlib: { level: 6 } });
+    archive.on('error', err => { throw err; });
+    archive.pipe(res);
+
+    try {
+      const buf = await buildRankingBuffer(semesterId, class_name);
+      archive.append(buf, { name: `${class_name}_综测排名.xlsx` });
+    } catch {}
+    try {
+      const buf = await buildAcademicBuffer(semesterId, class_name);
+      archive.append(buf, { name: `${class_name}_学习成绩排名.xlsx` });
+    } catch {}
+    for (const row of attachRows) {
+      let urls;
+      try { urls = Array.isArray(row.attachment_urls) ? row.attachment_urls : JSON.parse(row.attachment_urls); } catch { continue; }
+      if (!Array.isArray(urls) || !urls.length) continue;
+      for (const url of urls) {
+        const fname = path.basename(url);
+        const fpath = path.resolve(UPLOADS_DIR, fname);
+        if (!fpath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) continue;
+        if (!fs.existsSync(fpath)) continue;
+        archive.file(fpath, { name: `佐证材料/${row.student_id}-${row.student_name}/${row.metric_name}/${fname}` });
+      }
+    }
+
+    await archive.finalize();
+  } catch (e) {
+    if (!res.headersSent) res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// GET /api/export/ranking/:semesterId?class_name=xxx
+async function exportRanking(req, res) {
+  try {
+    const { semesterId } = req.params;
+    const className = req.query.class_name || '';
+    const buf = await buildRankingBuffer(semesterId, className);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent('综测排名')}.xlsx`);
+    res.send(buf);
+  } catch (e) {
+    if (!res.headersSent) res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// GET /api/export/academic/:semesterId?class_name=xxx
+async function exportAcademic(req, res) {
+  try {
+    const { semesterId } = req.params;
+    const className = req.query.class_name || '';
+    const buf = await buildAcademicBuffer(semesterId, className);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent('学习成绩排名')}.xlsx`);
+    res.send(buf);
+  } catch (e) {
+    if (!res.headersSent) res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+module.exports = { exportMaterials, exportReport, exportCollegePackage, exportCounselorPackage, exportCounselorClassPackage, exportCollegeClassPackage, exportRanking, exportAcademic };
+
