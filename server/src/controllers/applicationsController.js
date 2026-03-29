@@ -4,7 +4,7 @@ const pool = require('../config/db');
 async function list(req, res) {
   try {
     const { user_id, semester_id, status } = req.query;
-    const isAdmin = ['admin', 'class_committee'].includes(req.user.role);
+    const isAdmin = ['school_admin', 'college_admin', 'counselor', 'class_committee'].includes(req.user.role);
     const conditions = [];
     const values = [];
     // 学生只能查自己的申请
@@ -12,6 +12,29 @@ async function list(req, res) {
       conditions.push('a.user_id = ?'); values.push(req.user.id);
     } else if (user_id) {
       conditions.push('a.user_id = ?'); values.push(user_id);
+    }
+    // 班委只能查本班申请
+    if (req.user.role === 'class_committee' && req.user.class_name) {
+      conditions.push('u.class_name = ?'); values.push(req.user.class_name);
+    }
+    // 辅导员只能查管辖班级申请
+    if (req.user.role === 'counselor') {
+      const [ccRows] = await pool.query('SELECT class_name FROM counselor_classes WHERE counselor_id=?', [req.user.id]);
+      const ccClasses = ccRows.map(r => r.class_name);
+      if (ccClasses.length) {
+        conditions.push(`u.class_name IN (${ccClasses.map(() => '?').join(',')})`);
+        values.push(...ccClasses);
+      } else {
+        conditions.push('1=0'); // 无管辖班级则返回空
+      }
+    }
+    // 院学工办只能查本学院申请
+    if (req.user.role === 'college_admin') {
+      const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+      const colId = caller?.college_id ?? req.user.college_id;
+      if (colId) {
+        conditions.push('u.college_id = ?'); values.push(colId);
+      }
     }
     if (semester_id) { conditions.push('a.semester_id = ?'); values.push(semester_id); }
     if (status) { conditions.push('a.status = ?'); values.push(status); }
@@ -47,6 +70,9 @@ async function get(req, res) {
       [req.params.id]
     );
     if (!rows.length) return res.status(404).json({ success: false, message: '记录不存在' });
+    const isOwner = String(rows[0].user_id) === String(req.user.id);
+    const isPrivileged = ['school_admin', 'college_admin', 'counselor', 'class_committee'].includes(req.user.role);
+    if (!isOwner && !isPrivileged) return res.status(403).json({ success: false, message: '权限不足' });
     res.json({ success: true, data: rows[0] });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -68,6 +94,13 @@ async function create(req, res) {
     if (dup.length) {
       const s = dup[0].status === 'pending' ? '待审核' : '已通过';
       return res.status(400).json({ success: false, message: `该项目已提交（${s}），如需修改请先撤回原申请` });
+    }
+    // 校验 score_claimed 范围
+    const [[metric]] = await pool.query('SELECT max_score FROM metrics WHERE id=?', [metric_id]);
+    if (!metric) return res.status(400).json({ success: false, message: '指标不存在' });
+    const scoreNum = parseFloat(score_claimed);
+    if (isNaN(scoreNum) || scoreNum < 0 || scoreNum > metric.max_score) {
+      return res.status(400).json({ success: false, message: `申报分值必须在 0~${metric.max_score} 之间` });
     }
     const [result] = await pool.query(
       'INSERT INTO applications (user_id, semester_id, metric_id, score_claimed, remark, attachment_urls, extra_data) VALUES (?,?,?,?,?,?,?)',
@@ -117,8 +150,23 @@ async function review(req, res) {
     }
 
     // 驳回时 score_approved 置为 NULL，通过时若未传则回退到 score_claimed
-    const [appBase] = await pool.query('SELECT score_claimed FROM applications WHERE id=?', [req.params.id]);
+    const [appBase] = await pool.query('SELECT score_claimed, user_id FROM applications WHERE id=?', [req.params.id]);
     if (!appBase.length) return res.status(404).json({ success: false, message: '记录不存在' });
+
+    // 班委不可自审：class_committee 不能审核自己提交的申报
+    if (req.user.role === 'class_committee' && String(appBase[0].user_id) === String(req.user.id)) {
+      return res.status(403).json({ success: false, message: '不能审核自己提交的申报' });
+    }
+    // 班委只能审核本班学生的申报
+    if (req.user.role === 'class_committee') {
+      const [[appUser]] = await pool.query(
+        'SELECT u.class_name FROM applications a JOIN users u ON a.user_id=u.id WHERE a.id=?',
+        [req.params.id]
+      );
+      if (!appUser || appUser.class_name !== req.user.class_name) {
+        return res.status(403).json({ success: false, message: '只能审核本班学生的申报' });
+      }
+    }
     let finalScore = status === 'rejected' ? null : ((rawScore !== undefined && rawScore !== null) ? rawScore : appBase[0].score_claimed);
     const warnings = [];
 
@@ -220,8 +268,18 @@ async function remove(req, res) {
     const [rows] = await pool.query('SELECT status, user_id FROM applications WHERE id=?', [req.params.id]);
     if (!rows.length) return res.status(404).json({ success: false, message: '记录不存在' });
     // 校验归属：只能撤回自己的申请（管理员可跳过）
-    if (req.user.role === 'student' && rows[0].user_id !== req.user.id) {
+    const isPrivilegedRole = ['school_admin', 'college_admin', 'counselor', 'class_committee'].includes(req.user.role);
+    if (!isPrivilegedRole && rows[0].user_id !== req.user.id) {
       return res.status(403).json({ success: false, message: '权限不足' });
+    }
+    // 班委只能撤回本班学生的申请
+    if (req.user.role === 'class_committee') {
+      const [[appUser]] = await pool.query(
+        'SELECT u.class_name FROM applications a JOIN users u ON a.user_id=u.id WHERE a.id=?', [req.params.id]
+      );
+      if (!appUser || appUser.class_name !== req.user.class_name) {
+        return res.status(403).json({ success: false, message: '只能撤回本班学生的申请' });
+      }
     }
     if (rows[0].status !== 'pending') return res.status(400).json({ success: false, message: '仅待审核的申请可撤回' });
     await pool.query('DELETE FROM application_logs WHERE application_id=?', [req.params.id]);
@@ -245,8 +303,18 @@ async function batchReview(req, res) {
     const reviewer_id = req.user.id;
     let updated = 0;
     for (const id of ids) {
-      const [rows] = await pool.query('SELECT status, score_claimed FROM applications WHERE id=?', [id]);
+      const [rows] = await pool.query(
+        'SELECT a.status, a.score_claimed, u.class_name, u.college_id FROM applications a JOIN users u ON a.user_id=u.id WHERE a.id=?',
+        [id]
+      );
       if (!rows.length || rows[0].status !== 'pending') continue;
+      // 班委只能批量审核本班申请
+      if (req.user.role === 'class_committee' && rows[0].class_name !== req.user.class_name) continue;
+      // 院学工办只能批量审核本学院申请
+      if (req.user.role === 'college_admin') {
+        const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+        if (rows[0].college_id !== caller.college_id) continue;
+      }
       const scoreApproved = action === 'approved' ? rows[0].score_claimed : null;
       await pool.query(
         'UPDATE applications SET status=?, score_approved=?, review_remark=?, reviewer_id=?, reviewed_at=NOW() WHERE id=?',
@@ -271,7 +339,7 @@ async function getLogs(req, res) {
     const [appRows] = await pool.query('SELECT user_id FROM applications WHERE id=?', [req.params.id]);
     if (!appRows.length) return res.status(404).json({ success: false, message: '记录不存在' });
     const isOwner = String(appRows[0].user_id) === String(req.user.id);
-    const isPrivileged = ['admin', 'class_committee'].includes(req.user.role);
+    const isPrivileged = ['school_admin', 'college_admin', 'counselor', 'class_committee'].includes(req.user.role);
     if (!isOwner && !isPrivileged) {
       return res.status(403).json({ success: false, message: '权限不足' });
     }

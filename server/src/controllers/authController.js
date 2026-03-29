@@ -31,7 +31,7 @@ async function login(req, res) {
     }
 
     const token = jwt.sign(
-      { id: user.id, student_id: user.student_id, role: user.role },
+      { id: user.id, student_id: user.student_id, role: user.role, college_id: user.college_id, class_name: user.class_name },
       JWT_SECRET,
       { expiresIn: JWT_EXPIRES }
     );
@@ -46,6 +46,7 @@ async function login(req, res) {
         name: user.name,
         role: user.role,
         class_name: user.class_name,
+        college_id: user.college_id,
         is_first_login: user.is_first_login === 1,
       },
     });
@@ -93,7 +94,12 @@ async function changePassword(req, res) {
       [hashed, user_id]
     );
 
-    res.json({ success: true, message: '密码修改成功' });
+    const newToken = jwt.sign(
+      { id: user.id, student_id: user.student_id, role: user.role, college_id: user.college_id, class_name: user.class_name },
+      JWT_SECRET,
+      { expiresIn: JWT_EXPIRES }
+    );
+    res.json({ success: true, message: '密码修改成功', token: newToken });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }

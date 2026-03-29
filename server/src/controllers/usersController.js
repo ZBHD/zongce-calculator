@@ -7,6 +7,31 @@ async function list(req, res) {
     const { role, class_name, keyword, page = 1, pageSize = 20 } = req.query;
     const conditions = [];
     const values = [];
+
+    // 数据范围过滤：根据操作者角色限制可见数据
+    const callerRole = req.user.role;
+    if (callerRole === 'class_committee') {
+      // 班委只能看本班，从数据库重查防止旧 token 中 class_name 过期
+      const [[caller]] = await pool.query('SELECT class_name FROM users WHERE id=?', [req.user.id]);
+      const className = caller?.class_name ?? req.user.class_name;
+      conditions.push('class_name = ?'); values.push(className);
+    } else if (callerRole === 'counselor') {
+      // 辅导员只能看管辖班级（从 counselor_classes 关联表查）
+      const [ccRows] = await pool.query(
+        'SELECT class_name FROM counselor_classes WHERE counselor_id = ?', [req.user.id]
+      );
+      if (!ccRows.length) return res.json({ success: true, data: [], total: 0, page: 1, pageSize: parseInt(pageSize) });
+      const classNames = ccRows.map(r => r.class_name);
+      conditions.push(`class_name IN (${classNames.map(() => '?').join(',')})`);
+      values.push(...classNames);
+    } else if (callerRole === 'college_admin') {
+      // 从数据库重查，防止旧 token 中 college_id 缺失
+      const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+      const colId = caller?.college_id ?? req.user.college_id;
+      conditions.push('college_id = ?'); values.push(colId);
+    }
+    // school_admin 不加范围限制，可看全部
+
     if (role) { conditions.push('role = ?'); values.push(role); }
     if (class_name) { conditions.push('class_name = ?'); values.push(class_name); }
     if (keyword) { conditions.push('(name LIKE ? OR student_id LIKE ?)'); values.push(`%${keyword}%`, `%${keyword}%`); }
@@ -14,7 +39,7 @@ async function list(req, res) {
     const offset = (parseInt(page) - 1) * parseInt(pageSize);
     const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM users ${where}`, values);
     const [rows] = await pool.query(
-      `SELECT id, student_id, name, role, class_name, is_first_login, created_at FROM users ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+      `SELECT id, student_id, name, role, class_name, college_id, is_first_login, created_at FROM users ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
       [...values, parseInt(pageSize), offset]
     );
     res.json({ success: true, data: rows, total, page: parseInt(page), pageSize: parseInt(pageSize) });
@@ -27,11 +52,27 @@ async function list(req, res) {
 async function get(req, res) {
   try {
     const [rows] = await pool.query(
-      'SELECT id, student_id, name, role, class_name, is_first_login, created_at FROM users WHERE id = ?',
+      'SELECT id, student_id, name, role, class_name, college_id, is_first_login, created_at FROM users WHERE id = ?',
       [req.params.id]
     );
     if (!rows.length) return res.status(404).json({ success: false, message: '用户不存在' });
-    res.json({ success: true, data: rows[0] });
+    const target = rows[0];
+    const caller = req.user;
+    if (String(target.id) !== String(caller.id)) {
+      if (caller.role === 'student') {
+        return res.status(403).json({ success: false, message: '权限不足' });
+      } else if (caller.role === 'class_committee') {
+        if (target.class_name !== caller.class_name) {
+          return res.status(403).json({ success: false, message: '权限不足' });
+        }
+      } else if (caller.role === 'college_admin') {
+        const [[callerRow]] = await pool.query('SELECT college_id FROM users WHERE id=?', [caller.id]);
+        if (target.college_id !== callerRow?.college_id) {
+          return res.status(403).json({ success: false, message: '权限不足' });
+        }
+      }
+    }
+    res.json({ success: true, data: target });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -41,13 +82,14 @@ async function get(req, res) {
 async function create(req, res) {
   try {
     const { student_id, name, role = 'student', class_name, password } = req.body;
+    const college_id = req.body.college_id ?? req.user.college_id ?? null;
     if (!student_id || !name || !password) {
       return res.status(400).json({ success: false, message: '学号、姓名、密码不能为空' });
     }
     const hashed = await bcrypt.hash(password, 10);
     const [result] = await pool.query(
-      'INSERT INTO users (student_id, name, role, class_name, password) VALUES (?, ?, ?, ?, ?)',
-      [student_id, name, role, class_name, hashed]
+      'INSERT INTO users (student_id, name, role, class_name, college_id, password) VALUES (?, ?, ?, ?, ?, ?)',
+      [student_id, name, role, class_name, college_id, hashed]
     );
     res.status(201).json({ success: true, data: { id: result.insertId } });
   } catch (e) {
@@ -59,12 +101,31 @@ async function create(req, res) {
 // PUT /api/users/:id - 更新用户（密码如传入则哈希）
 async function update(req, res) {
   try {
-    const { name, role, class_name, password, is_first_login } = req.body;
+    // college_admin 只能修改本学院用户
+    if (req.user.role === 'college_admin') {
+      const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+      const [[target]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.params.id]);
+      if (!target) return res.status(404).json({ success: false, message: '用户不存在' });
+      if (target.college_id !== caller.college_id) {
+        return res.status(403).json({ success: false, message: '只能修改本学院用户' });
+      }
+    }
+    const { name, role, class_name, password, is_first_login, college_id } = req.body;
     const fields = [];
     const values = [];
     if (name !== undefined) { fields.push('name = ?'); values.push(name); }
-    if (role !== undefined) { fields.push('role = ?'); values.push(role); }
+    if (role !== undefined) {
+      const VALID_ROLES = ['student', 'class_committee', 'counselor', 'college_admin', 'school_admin'];
+      if (!VALID_ROLES.includes(role)) {
+        return res.status(400).json({ success: false, message: '无效的角色值' });
+      }
+      if (req.user.role === 'college_admin' && !['student', 'class_committee'].includes(role)) {
+        return res.status(403).json({ success: false, message: '无权设置该角色' });
+      }
+      fields.push('role = ?'); values.push(role);
+    }
     if (class_name !== undefined) { fields.push('class_name = ?'); values.push(class_name); }
+    if (college_id !== undefined) { fields.push('college_id = ?'); values.push(college_id); }
     if (password !== undefined) {
       const hashed = await bcrypt.hash(password, 10);
       fields.push('password = ?'); values.push(hashed);
@@ -108,15 +169,26 @@ async function batchImport(req, res) {
   const errors = [];
   for (const u of users) {
     const { student_id, name, role = 'student', class_name, password } = u;
+    const college_id = u.college_id ?? req.user.college_id ?? null;
     if (!student_id || !name || !password) {
       errors.push({ student_id, reason: '学号、姓名、密码不能为空' });
+      continue;
+    }
+    // 角色白名单：按调用者角色限制可创建的角色
+    const ALLOWED_ROLES_MAP = {
+      school_admin: ['student', 'class_committee', 'counselor', 'college_admin', 'school_admin'],
+      college_admin: ['student', 'class_committee'],
+    };
+    const allowedRoles = ALLOWED_ROLES_MAP[req.user.role] || ['student'];
+    if (!allowedRoles.includes(role)) {
+      errors.push({ student_id, reason: `无权创建角色为 ${role} 的用户` });
       continue;
     }
     try {
       const hashed = await bcrypt.hash(password, 10);
       await pool.query(
-        'INSERT INTO users (student_id, name, role, class_name, password) VALUES (?, ?, ?, ?, ?)',
-        [student_id, name, role, class_name, hashed]
+        'INSERT INTO users (student_id, name, role, class_name, college_id, password) VALUES (?, ?, ?, ?, ?, ?)',
+        [student_id, name, role, class_name, college_id, hashed]
       );
       created++;
     } catch (e) {
@@ -130,9 +202,28 @@ async function batchImport(req, res) {
 // GET /api/users/classes
 async function getClasses(req, res) {
   try {
-    const [rows] = await pool.query(
-      'SELECT DISTINCT class_name FROM users WHERE class_name IS NOT NULL AND class_name != \'\' ORDER BY class_name ASC'
-    );
+    const callerRole = req.user.role;
+    let sql = 'SELECT DISTINCT u.class_name FROM users u WHERE u.class_name IS NOT NULL AND u.class_name != \'\' AND u.class_name NOT IN (SELECT name FROM colleges)'
+    const values = [];
+    if (callerRole === 'college_admin') {
+      const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+      const colId = caller?.college_id ?? req.user.college_id;
+      sql += ' AND u.college_id = ?';
+      values.push(colId);
+    } else if (callerRole === 'counselor') {
+      const [ccRows] = await pool.query(
+        'SELECT class_name FROM counselor_classes WHERE counselor_id = ?', [req.user.id]
+      );
+      if (!ccRows.length) return res.json({ success: true, data: [] });
+      const classNames = ccRows.map(r => r.class_name);
+      sql += ` AND u.class_name IN (${classNames.map(() => '?').join(',')})`;
+      values.push(...classNames);
+    } else if (callerRole === 'class_committee') {
+      sql += ' AND u.class_name = ?';
+      values.push(req.user.class_name);
+    }
+    sql += ' ORDER BY class_name ASC';
+    const [rows] = await pool.query(sql, values);
     res.json({ success: true, data: rows.map(r => r.class_name) });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });

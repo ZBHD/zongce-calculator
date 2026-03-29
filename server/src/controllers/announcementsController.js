@@ -112,6 +112,12 @@ async function create(req, res) {
 // DELETE /api/announcements/:id — 需要 admin/class_committee
 async function remove(req, res) {
   try {
+    const [[ann]] = await pool.query('SELECT created_by FROM announcements WHERE id=?', [req.params.id]);
+    if (!ann) return res.status(404).json({ success: false, message: '公告不存在' });
+    // school_admin 可删任意公告，其他角色只能删自己发布的
+    if (req.user.role !== 'school_admin' && String(ann.created_by) !== String(req.user.id)) {
+      return res.status(403).json({ success: false, message: '只能删除自己发布的公告' });
+    }
     await pool.query('DELETE FROM announcements WHERE id = ?', [req.params.id]);
     res.json({ success: true });
   } catch (e) {
