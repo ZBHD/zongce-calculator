@@ -9,7 +9,11 @@
   --bg-sub: #F5F5F2;
   --bg-subtle: #F5F4F0;
   --bg-hover: #F0F0EC;
+  --bg-card: #FFFFFF;
   --text: #1A1A1A;
+  --text-1: #111111;
+  --text-2: #555555;
+  --text-3: #999999;
   --text-sub: #555;
   --text-muted: #999;
   --text-faint: #BEBEBB;
@@ -28,7 +32,11 @@
   --bg-sub: #1E1E1E;
   --bg-subtle: #1A1A18;
   --bg-hover: #272727;
+  --bg-card: #1E1E1E;
   --text: #EBEBEB;
+  --text-1: #EBEBEB;
+  --text-2: #AAAAAA;
+  --text-3: #666666;
   --text-sub: #AAAAAA;
   --text-muted: #777;
   --text-faint: #555;
