@@ -5,11 +5,11 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 
 router.use(requireAuth);
 router.get('/classes', c.getClasses);
-router.get('/', requireRole('admin'), c.list);
-router.post('/batch', requireRole('admin'), c.batchImport);
-router.get('/:id', requireRole('admin', 'class_committee'), c.get);
-router.post('/', requireRole('admin'), c.create);
-router.put('/:id', requireRole('admin'), c.update);
-router.delete('/:id', requireRole('admin'), c.remove);
+router.get('/', requireRole('school_admin', 'college_admin', 'counselor', 'class_committee'), c.list);
+router.post('/batch', requireRole('school_admin', 'college_admin'), c.batchImport);
+router.get('/:id', requireRole('school_admin', 'college_admin', 'counselor', 'class_committee'), c.get);
+router.post('/', requireRole('school_admin', 'college_admin'), c.create);
+router.put('/:id', requireRole('school_admin', 'college_admin'), c.update);
+router.delete('/:id', requireRole('school_admin', 'college_admin'), c.remove);
 
 module.exports = router;

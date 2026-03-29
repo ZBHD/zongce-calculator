@@ -8,8 +8,8 @@ router.get('/', c.list);
 router.get('/:id/logs', c.getLogs);
 router.get('/:id', c.get);
 router.post('/', c.create);
-router.post('/batch-review', requireRole('admin', 'class_committee'), c.batchReview);
-router.put('/:id/review', requireRole('admin', 'class_committee'), c.review);
+router.post('/batch-review', requireRole('school_admin', 'college_admin', 'counselor', 'class_committee'), c.batchReview);
+router.put('/:id/review', requireRole('school_admin', 'college_admin', 'counselor', 'class_committee'), c.review);
 router.delete('/:id', c.remove);
 
 module.exports = router;
