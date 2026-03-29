@@ -4,9 +4,9 @@ const { exportMaterials, exportReport, exportCollegePackage, exportCounselorPack
 const { requireAuth, requireRole } = require('../middleware/auth');
 
 router.use(requireAuth);
-router.get('/materials/:semesterId', requireRole('school_admin', 'college_admin', 'counselor'), exportMaterials);
-router.get('/ranking/:semesterId', requireRole('school_admin', 'college_admin', 'counselor'), exportRanking);
-router.get('/academic/:semesterId', requireRole('school_admin', 'college_admin', 'counselor'), exportAcademic);
+router.get('/materials/:semesterId', requireRole('school_admin', 'college_admin', 'counselor', 'class_committee'), exportMaterials);
+router.get('/ranking/:semesterId', requireRole('school_admin', 'college_admin', 'counselor', 'class_committee'), exportRanking);
+router.get('/academic/:semesterId', requireRole('school_admin', 'college_admin', 'counselor', 'class_committee'), exportAcademic);
 router.get('/report/:userId/:semesterId', exportReport);
 router.get('/college-package/:semesterId', requireRole('college_admin', 'school_admin'), exportCollegePackage);
 router.get('/counselor-package/:semesterId', requireRole('counselor'), exportCounselorPackage);

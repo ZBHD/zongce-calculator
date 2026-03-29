@@ -4,7 +4,7 @@ import axios from 'axios'
 import { ElMessage } from 'element-plus'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const token = localStorage.getItem('token')
+const token = () => localStorage.getItem('token')
 const user = JSON.parse(localStorage.getItem('user') || '{}')
 
 const categories = ref([])
@@ -79,7 +79,7 @@ const pendingCount = computed(() => {
 async function load() {
   loading.value = true
   try {
-    const headers = { Authorization: `Bearer ${token}` }
+    const headers = { Authorization: `Bearer ${token()}` }
     const { data: semData } = await axios.get(`${API}/semesters/active`, { headers })
     if (semData.data) {
       SEMESTER_ID.value = semData.data.id
@@ -192,7 +192,7 @@ async function submitAll() {
   if (!toSubmit.length) { ElMessage.info('没有新填写的指标'); return }
   submitting.value = true
   try {
-    const headers = { Authorization: `Bearer ${token}` }
+    const headers = { Authorization: `Bearer ${token()}` }
     await Promise.all(toSubmit.map(payload =>
       axios.post(`${API}/applications`, payload, { headers })
     ))
@@ -212,7 +212,7 @@ async function handleUpload(metricId, file) {
     const fd = new FormData()
     fd.append('file', file.raw || file)
     const { data } = await axios.post(`${API}/upload`, fd, {
-      headers: { 'Content-Type': 'multipart/form-data', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'multipart/form-data', Authorization: `Bearer ${token()}` },
     })
     if (data.success) {
       state.uploadUrls.push(data.url)
@@ -430,24 +430,28 @@ onUnmounted(() => clearInterval(timer))
 </template>
 
 <style scoped>
+@import url('https://fonts.googleapis.com/css2?family=Lora:ital@0;1&display=swap');
+
 @keyframes pageFadeUp {
   from { opacity: 0; transform: translateY(14px); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
 .msub-wrap {
-  padding: calc(env(safe-area-inset-top) + 16px) 0 100px;
+  padding: 0 0 100px;
   background: var(--m-bg);
-  min-height: 100dvh;
+  min-height: 100%;
   box-sizing: border-box;
   animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
 }
 
 .msub-header {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0 20px 16px;
+  padding: 20px 20px 16px;
+  border-bottom: 1px solid var(--m-border);
+  margin-bottom: 4px;
 }
-.msub-title { font-size: 28px; font-weight: 700; color: var(--m-text); letter-spacing: -0.5px; }
+.msub-title { font-family: 'Lora', serif; font-size: 26px; font-weight: 400; color: var(--text); margin: 0; }
 .msub-countdown {
   font-size: 12px; color: var(--m-text-muted);
   background: var(--m-card); padding: 4px 10px;

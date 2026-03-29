@@ -143,63 +143,14 @@ onMounted(fetchData)
 
         <div class="sa-pkg-row">
           <button
-            class="sa-pkg-btn"
+            class="sa-pkg-btn sa-pkg-btn-primary"
             :disabled="!activeSemester || downloading[`package-${col.id}`]"
             @click="download('package', col)"
           >
             <svg v-if="!downloading[`package-${col.id}`]" class="sa-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            {{ downloading[`package-${col.id}`] ? '打包中…' : '一键下载材料包' }}
+            <svg v-else class="sa-spin-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" stroke-dasharray="31.4" stroke-dashoffset="10"/></svg>
+            {{ downloading[`package-${col.id}`] ? '打包中，请稍候…' : '一键下载完整材料包' }}
           </button>
-        </div>
-
-        <div class="sa-files">
-          <div class="sa-file-row">
-            <div class="sa-file-info">
-              <span class="sa-file-icon">📊</span>
-              <span class="sa-file-label">综测排名</span>
-              <span class="sa-file-ext">.xlsx</span>
-            </div>
-            <button
-              class="sa-dl-btn"
-              :disabled="!activeSemester || downloading[`ranking-${col.id}`]"
-              @click="download('ranking', col)"
-            >
-              <svg v-if="!downloading[`ranking-${col.id}`]" class="sa-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              {{ downloading[`ranking-${col.id}`] ? '下载中…' : '下载' }}
-            </button>
-          </div>
-
-          <div class="sa-file-row">
-            <div class="sa-file-info">
-              <span class="sa-file-icon">📋</span>
-              <span class="sa-file-label">学习成绩排名</span>
-              <span class="sa-file-ext">.xlsx</span>
-            </div>
-            <button
-              class="sa-dl-btn"
-              :disabled="!activeSemester || downloading[`academic-${col.id}`]"
-              @click="download('academic', col)"
-            >
-              <svg v-if="!downloading[`academic-${col.id}`]" class="sa-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              {{ downloading[`academic-${col.id}`] ? '下载中…' : '下载' }}
-            </button>
-          </div>
-
-          <div class="sa-file-row">
-            <div class="sa-file-info">
-              <span class="sa-file-icon">📁</span>
-              <span class="sa-file-label">佐证材料</span>
-              <span class="sa-file-ext">.zip</span>
-            </div>
-            <button
-              class="sa-dl-btn"
-              :disabled="!activeSemester || downloading[`materials-${col.id}`]"
-              @click="download('materials', col)"
-            >
-              <svg v-if="!downloading[`materials-${col.id}`]" class="sa-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              {{ downloading[`materials-${col.id}`] ? '下载中…' : '下载' }}
-            </button>
-          </div>
         </div>
       </div>
     </div>
@@ -388,61 +339,48 @@ onMounted(fetchData)
 }
 .sa-pkg-btn {
   width: 100%;
-  padding: 7px 0;
-  font-size: 12px;
-  letter-spacing: 0.8px;
-  background: transparent;
-  color: var(--text-muted, #666);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  padding: 13px 20px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  background: var(--text-1, #111);
+  color: var(--bg, #fff);
+  border: 1.5px solid var(--text-1, #111);
+  border-radius: 6px;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition: opacity 0.15s, transform 0.1s;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   line-height: 1;
 }
 .sa-pkg-btn:hover:not(:disabled) {
-  background: var(--bg-sub, #f5f5f5);
-  color: var(--text-1);
-  border-color: var(--text-muted, #888);
+  opacity: 0.85;
+  transform: translateY(-1px);
+}
+.sa-pkg-btn:active:not(:disabled) {
+  transform: translateY(0);
 }
 .sa-pkg-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
-
-.sa-dl-btn {
-  font-size: 12px;
-  padding: 4px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--card-bg);
-  color: var(--text-1);
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  line-height: 1;
-}
 .sa-dl-icon {
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
   display: block;
 }
-
-.sa-dl-btn:hover:not(:disabled) {
-  background: var(--accent, #C8392B);
-  border-color: var(--accent, #C8392B);
-  color: #fff;
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
 }
-
-.sa-dl-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+.sa-spin-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: block;
+  animation: spin 1s linear infinite;
 }
 </style>

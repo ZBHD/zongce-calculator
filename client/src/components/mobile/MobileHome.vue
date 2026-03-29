@@ -14,7 +14,7 @@ function logout() {
 }
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const token = localStorage.getItem('token')
+const token = () => localStorage.getItem('token')
 const user = JSON.parse(localStorage.getItem('user') || '{}')
 
 const score = ref(null)
@@ -36,27 +36,27 @@ async function loadScore() {
   loading.value = true
   try {
     const semRes = await axios.get(`${API}/semesters/active`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token()}` },
     }).catch(() => ({ data: { data: { id: 1 } } }))
     const semId = semRes.data?.data?.id || 1
     const { data } = await axios.get(`${API}/calculate/from-db/${user.id}/${semId}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token()}` },
     })
     if (data.success) {
       score.value = data.data?.total ?? null
       detail.value = data.data
     }
-  } catch {}
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
   loading.value = false
 }
 
 async function loadAnnouncements() {
   try {
     const { data } = await axios.get(`${API}/announcements`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token()}` }
     })
-    if (data.success) announcements.value = (data.data || []).slice(0, 1)
-  } catch {}
+    if (data.success) announcements.value = (data.data || []).slice(0, 3)
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
 
 onMounted(() => {
@@ -101,13 +101,13 @@ function scoreColor(v, max) {
       </div>
     </header>
 
-    <!-- 公告横幅 -->
-    <div v-if="announcements.length" class="mh-ann" @click="annDetail = announcements[0]" style="cursor:pointer">
+    <!-- 公告横幅（可点击展开详情） -->
+    <div v-if="announcements.length" class="mh-ann" @click="annDetail = announcements[0]">
       <span class="mh-ann-dot"></span>
-      <div class="mh-ann-body">
-        <span class="mh-ann-title">{{ announcements[0].title }}</span>
-        <span v-if="announcements[0].content" class="mh-ann-excerpt">{{ announcements[0].content.slice(0, 20) }}{{ announcements[0].content.length > 20 ? '…' : '' }}</span>
-      </div>
+      <span class="mh-ann-text">{{ announcements[0].title }}</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.5;flex-shrink:0">
+        <path d="M9 18l6-6-6-6"/>
+      </svg>
     </div>
 
     <!-- 总分大卡 -->
@@ -117,7 +117,6 @@ function scoreColor(v, max) {
         {{ loading ? '…' : fmtScore(score) }}
       </div>
       <div class="mh-score-sub">满分 100 分</div>
-      <!-- 进度条 -->
       <div class="mh-progress-track">
         <div class="mh-progress-fill" :style="{ width: scoreColor(score, 100) }"></div>
       </div>
@@ -142,7 +141,7 @@ function scoreColor(v, max) {
         </div>
       </div>
       <div class="mh-cat-card">
-        <div class="mh-cat-name">体美劳</div>
+        <div class="mh-cat-name">体美劳育</div>
         <div class="mh-cat-score">{{ fmtScore(detail?.physical) }}</div>
         <div class="mh-cat-max">/ 15</div>
         <div class="mh-cat-bar">
@@ -153,23 +152,20 @@ function scoreColor(v, max) {
 
     <!-- 励志语 -->
     <div class="mh-motto">{{ motto }}</div>
-  </div>
 
-  <!-- 公告详情 Action Sheet -->
-  <Transition name="sheet">
-    <div v-if="annDetail" class="mh-sheet-mask" @click.self="annDetail = null">
-      <div class="mh-sheet">
-        <div class="mh-sheet-handle"></div>
-        <div class="mh-sheet-tag" :class="annDetail.priority === 'urgent' ? 'tag-urgent' : 'tag-normal'">
-          {{ annDetail.priority === 'urgent' ? '紧急通知' : '公告' }}
+    <!-- 公告详情 Sheet -->
+    <transition name="sheet">
+      <div v-if="annDetail" class="mh-overlay" @click.self="annDetail = null">
+        <div class="mh-sheet">
+          <div class="mh-sheet-tag">公告</div>
+          <div class="mh-sheet-title">{{ annDetail.title }}</div>
+          <div class="mh-sheet-content">{{ annDetail.content }}</div>
+          <div class="mh-sheet-time">{{ annDetail.created_at?.slice(0,16)?.replace('T',' ') }}</div>
+          <button class="mh-sheet-close" @click="annDetail = null">关闭</button>
         </div>
-        <div class="mh-sheet-title">{{ annDetail.title }}</div>
-        <div class="mh-sheet-content">{{ annDetail.content }}</div>
-        <div class="mh-sheet-time">{{ annDetail.created_at ? new Date(annDetail.created_at).toLocaleDateString('zh-CN') : '' }}</div>
-        <button class="mh-sheet-close" @click="annDetail = null">关闭</button>
       </div>
-    </div>
-  </Transition>
+    </transition>
+  </div>
 </template>
 
 <style scoped>
@@ -179,8 +175,8 @@ function scoreColor(v, max) {
 }
 
 .mh-wrap {
-  padding: calc(env(safe-area-inset-top) + 16px) 20px 24px;
-  min-height: 100dvh;
+  padding: 20px 20px 24px;
+  min-height: 100%;
   box-sizing: border-box;
   background: var(--m-bg);
   animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
@@ -191,12 +187,13 @@ function scoreColor(v, max) {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 16px;
-  animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
 }
 
 .mh-greeting { display: flex; align-items: baseline; gap: 2px; }
 .mh-hello { font-size: 15px; color: var(--m-text-muted); }
 .mh-name { font-size: 20px; font-weight: 700; color: var(--m-text); letter-spacing: -0.3px; }
+
+.mh-header-actions { display: flex; gap: 8px; }
 
 .mh-theme-btn {
   width: 36px; height: 36px;
@@ -206,7 +203,6 @@ function scoreColor(v, max) {
   display: flex; align-items: center; justify-content: center;
   color: var(--m-text-muted);
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.08);
   transition: transform 0.15s ease;
 }
 .mh-theme-btn:active { transform: scale(0.88); }
@@ -219,60 +215,81 @@ function scoreColor(v, max) {
   display: flex; align-items: center; justify-content: center;
   color: var(--m-text-faint);
   cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.08);
   transition: transform 0.15s ease;
 }
 .mh-logout-btn:active { transform: scale(0.88); }
 
-.mh-header-actions { display: flex; align-items: center; gap: 8px; }
-
+/* 公告横幅 */
 .mh-ann {
-  display: flex; align-items: center; gap: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   background: var(--m-card);
   border-radius: 10px;
   padding: 10px 14px;
   margin-bottom: 16px;
-  animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) 0.05s both;
+  cursor: pointer;
+  animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) 0.04s both;
 }
+.mh-ann:active { opacity: 0.7; }
 .mh-ann-dot {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: var(--m-accent); flex-shrink: 0;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--m-accent);
+  flex-shrink: 0;
 }
-.mh-ann-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.mh-ann-title { font-size: 13px; color: var(--m-text); font-weight: 600; line-height: 1.4; }
-.mh-ann-excerpt { font-size: 12px; color: var(--m-text-muted); line-height: 1.4; }
+.mh-ann-text {
+  font-size: 13px;
+  color: var(--m-text-muted);
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
+/* 总分大卡 */
 .mh-score-card {
-  background: linear-gradient(135deg, #C8392B 0%, #a82a1e 100%);
+  background: linear-gradient(135deg, #C8392B 0%, #9B2335 100%);
   border-radius: 20px;
-  padding: 28px 24px 22px;
+  padding: 28px 24px 20px;
   margin-bottom: 16px;
+  color: #fff;
   position: relative;
   overflow: hidden;
-  animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.08s both;
+  animation: pageFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.06s both;
 }
 .mh-score-card::before {
   content: '';
   position: absolute;
   top: -40px; right: -40px;
-  width: 140px; height: 140px;
+  width: 160px; height: 160px;
   border-radius: 50%;
-  background: rgba(255,255,255,0.07);
+  background: rgba(255,255,255,0.06);
 }
 .mh-score-label {
-  font-size: 13px; color: rgba(255,255,255,0.7);
-  font-weight: 500; letter-spacing: 0.3px;
-  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  opacity: 0.75;
+  margin-bottom: 8px;
 }
 .mh-score-value {
-  font-size: 64px; font-weight: 700;
-  color: #fff; letter-spacing: -2px;
-  line-height: 1; margin-bottom: 4px;
+  font-size: 72px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -2px;
+  margin-bottom: 4px;
+  transition: opacity 0.2s;
 }
-.mh-score-value.loading { opacity: 0.5; }
-.mh-score-sub { font-size: 12px; color: rgba(255,255,255,0.55); margin-bottom: 16px; }
+.mh-score-value.loading { opacity: 0.4; }
+.mh-score-sub {
+  font-size: 12px;
+  opacity: 0.6;
+  margin-bottom: 16px;
+}
 .mh-progress-track {
-  height: 4px; border-radius: 2px;
+  height: 4px;
+  border-radius: 2px;
   background: rgba(255,255,255,0.2);
   overflow: hidden;
 }
@@ -282,13 +299,14 @@ function scoreColor(v, max) {
   transition: width 0.8s cubic-bezier(0.22,1,0.36,1);
 }
 
+/* 三项分类 */
 .mh-cats {
   display: grid; grid-template-columns: repeat(3, 1fr);
   gap: 12px; margin-bottom: 20px;
 }
 .mh-cat-card {
   background: var(--m-card);
-  border-radius: var(--m-radius);
+  border-radius: 14px;
   padding: 16px 12px 12px;
   display: flex; flex-direction: column; align-items: center;
   position: relative; overflow: hidden;
@@ -303,16 +321,16 @@ function scoreColor(v, max) {
 .mh-cat-bar {
   width: 100%; height: 3px; background: var(--m-border);
   border-radius: 2px; overflow: hidden;
-  display: flex; align-items: flex-end;
 }
 .mh-cat-fill {
-  width: 100%; border-radius: 2px;
-  transition: height 0.8s cubic-bezier(0.22,1,0.36,1);
+  height: 100%; border-radius: 2px;
+  transition: width 0.8s cubic-bezier(0.22,1,0.36,1);
 }
 .c-academic { background: #C8392B; }
 .c-moral    { background: #2E7D52; }
 .c-physical { background: #1A6EA8; }
 
+/* 格言 */
 .mh-motto {
   text-align: center;
   font-size: 12px;
@@ -320,60 +338,65 @@ function scoreColor(v, max) {
   letter-spacing: 0.3px;
   animation: pageFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.28s both;
 }
-/* 公告详情 Action Sheet */
-.mh-sheet-mask {
-  position: fixed; inset: 0;
+
+/* 公告 Sheet */
+.mh-overlay {
+  position: fixed;
+  inset: 0;
   background: rgba(0,0,0,0.4);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  z-index: 200;
-  display: flex; align-items: flex-end;
+  z-index: 100;
+  display: flex;
+  align-items: flex-end;
 }
 .mh-sheet {
   width: 100%;
-  background: var(--m-card);
-  border-radius: 20px 20px 0 0;
-  padding: 12px 20px calc(env(safe-area-inset-bottom) + 24px);
-  display: flex; flex-direction: column; gap: 10px;
-}
-.mh-sheet-handle {
-  width: 36px; height: 4px; border-radius: 2px;
-  background: var(--m-border);
-  margin: 0 auto 8px;
+  background: var(--m-bg);
+  border-radius: 18px 18px 0 0;
+  padding: 24px 20px calc(20px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 75vh;
+  overflow-y: auto;
 }
 .mh-sheet-tag {
-  align-self: flex-start;
-  font-size: 11px; font-weight: 700;
-  padding: 3px 10px; border-radius: 6px;
-  letter-spacing: 0.5px;
+  font-size: 10px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--m-text-faint);
 }
-.tag-urgent { background: rgba(200,57,43,0.12); color: #C8392B; }
-.tag-normal { background: rgba(26,110,168,0.12); color: #1A6EA8; }
 .mh-sheet-title {
-  font-size: 17px; font-weight: 700;
-  color: var(--m-text); line-height: 1.4;
-  letter-spacing: -0.3px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--m-text);
+  line-height: 1.4;
 }
 .mh-sheet-content {
-  font-size: 14px; color: var(--m-text-muted);
-  line-height: 1.8; white-space: pre-wrap;
+  font-size: 14px;
+  color: var(--m-text-muted);
+  line-height: 1.8;
+  white-space: pre-wrap;
 }
 .mh-sheet-time {
-  font-size: 12px; color: var(--m-text-faint);
-  text-align: right;
+  font-size: 11px;
+  color: var(--m-text-faint);
 }
 .mh-sheet-close {
-  width: 100%; padding: 15px;
-  border: none; border-radius: 14px;
-  font-size: 16px; font-weight: 600;
-  background: var(--m-bg); color: var(--m-text-muted);
-  cursor: pointer; transition: opacity 0.15s;
+  width: 100%;
+  padding: 14px;
+  border: 1px solid var(--m-border);
+  border-radius: 10px;
+  font-size: 14px;
+  background: none;
+  color: var(--m-text-muted);
+  cursor: pointer;
+  margin-top: 4px;
 }
-.mh-sheet-close:active { opacity: 0.75; }
+.mh-sheet-close:active { background: var(--m-border); }
 
-/* Sheet 动画 */
-.sheet-enter-active, .sheet-leave-active { transition: opacity 0.25s ease; }
-.sheet-enter-active .mh-sheet, .sheet-leave-active .mh-sheet { transition: transform 0.28s cubic-bezier(0.32,0,0.67,0); }
+.sheet-enter-active, .sheet-leave-active { transition: opacity 0.22s ease; }
+.sheet-enter-active .mh-sheet { transition: transform 0.26s cubic-bezier(0.22,1,0.36,1); }
+.sheet-leave-active .mh-sheet { transition: transform 0.2s ease; }
 .sheet-enter-from, .sheet-leave-to { opacity: 0; }
 .sheet-enter-from .mh-sheet, .sheet-leave-to .mh-sheet { transform: translateY(100%); }
 </style>

@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, provide, watch } from 'vue'
+import BeianFooter from '../components/BeianFooter.vue'
 import { useRouter, useRoute } from 'vue-router'
 import axios from 'axios'
 import { ElMessageBox } from 'element-plus'
@@ -10,14 +11,47 @@ import SimulatePanel from '../components/SimulatePanel.vue'
 import UserManage from './UserManage.vue'
 import MetricsManage from './MetricsManage.vue'
 import SemesterManage from './SemesterManage.vue'
+import SchoolHome from '../components/SchoolHome.vue'
+import CollegeHome from '../components/CollegeHome.vue'
+import CounselorHome from '../components/CounselorHome.vue'
+import CommitteeHome from '../components/CommitteeHome.vue'
+import WorkflowProgress from '../components/WorkflowProgress.vue'
+import CollegesManage from '../components/CollegesManage.vue'
+import CounselorClassesManage from '../components/CounselorClassesManage.vue'
+import AnnouncementsManage from '../components/AnnouncementsManage.vue'
+import CounselorConfirm from '../components/CounselorConfirm.vue'
+import CommitteeSubmit from '../components/CommitteeSubmit.vue'
+import SchoolAudit from '../components/SchoolAudit.vue'
+import CollegeAudit from '../components/CollegeAudit.vue'
 
 const router = useRouter()
 const route = useRoute()
 const user = computed(() => JSON.parse(localStorage.getItem('user') || '{}'))
-const isAdmin = computed(() => ['admin', 'class_committee'].includes(user.value.role))
+const isAdmin = computed(() => ['school_admin', 'college_admin', 'counselor', 'class_committee'].includes(user.value.role))
+const role = computed(() => user.value.role || 'student')
+const isSchoolAdmin = computed(() => user.value.role === 'school_admin')
+const isCollegeAdmin = computed(() => user.value.role === 'college_admin')
+const isCounselor = computed(() => user.value.role === 'counselor')
+const isCommittee = computed(() => user.value.role === 'class_committee')
+const isStudent = computed(() => user.value.role === 'student')
 
 // activeMenu 由路由 meta.panel 驱动
-const activeMenu = computed(() => route.meta?.panel || (isAdmin.value ? 'admin-home' : 'welcome'))
+const defaultMenuMap = {
+  student: 'welcome',
+  class_committee: 'committee-home',
+  counselor: 'counselor-home',
+  college_admin: 'college-home',
+  school_admin: 'school-home',
+}
+const activeMenu = computed(() => route.meta?.panel || defaultMenuMap[role.value] || 'welcome')
+
+// 班委导航分组展开状态
+const expandedGroups = ref({ 'personal-group': false, 'class-group': false })
+function toggleGroup(key) { expandedGroups.value[key] = !expandedGroups.value[key] }
+function isGroupExpanded(key) { return !!expandedGroups.value[key] }
+function isChildActive(item) {
+  return item.children?.some(c => c.key === activeMenu.value)
+}
 const stdOpen = ref({ academic: true, moral: false, physical: false, notes: false })
 
 const isDark = ref(localStorage.getItem('theme') === 'dark')
@@ -70,7 +104,7 @@ async function fetchAnnouncements() {
         return true
       })
     }
-  } catch {}
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
 
 async function fetchClassList() {
@@ -78,7 +112,7 @@ async function fetchClassList() {
     const token = localStorage.getItem('token')
     const { data } = await axios.get(`${API}/users/classes`, { headers: { Authorization: `Bearer ${token}` } })
     classList.value = data.data || data || []
-  } catch {}
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
 
 async function createAnnouncement() {
@@ -109,11 +143,11 @@ async function deleteAnnouncement(id) {
     const token = localStorage.getItem('token')
     await axios.delete(`${API}/announcements/${id}`, { headers: { Authorization: `Bearer ${token}` } })
     await fetchAnnouncements()
-  } catch {}
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
 
 async function fetchStudentScore() {
-  if (isAdmin.value) return
+  if (['school_admin', 'college_admin'].includes(user.value.role)) return
   try {
     const token = localStorage.getItem('token')
     const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
@@ -129,11 +163,10 @@ async function fetchStudentScore() {
         scoreDetail.value = data.data
       }
     }
-  } catch {}
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
 
 onMounted(async () => {
-  activeMenu.value = defaultMenu.value
   await fetchStudentScore()
   if (!isAdmin.value) {
     try {
@@ -146,32 +179,74 @@ onMounted(async () => {
       if (annData.success) {
         announcements.value = annData.data
       }
-    } catch {}
+    } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
   }
 })
 
 watch(activeMenu, (val) => {
-  if (val === 'welcome') fetchStudentScore()
-  if (val === 'admin-home') { fetchAdminStats(); fetchLoginLogs(); fetchAnnouncements(); fetchClassList() }
+  if (['welcome', 'committee-welcome'].includes(val)) fetchStudentScore()
+  if (['school-home', 'admin-home'].includes(val)) { fetchAdminStats(); fetchLoginLogs(); fetchAnnouncements(); fetchClassList() }
 })
 
 const navItems = computed(() => {
-  if (isAdmin.value) {
+  if (isSchoolAdmin.value) {
     return [
-      { key: 'admin-home', label: '首页',     icon: '◈', to: '/admin/dashboard' },
-      { key: 'audit',     label: '审核管理', icon: '◉', to: '/admin/audit' },
-      { key: 'users',     label: '用户管理', icon: '◆', to: '/admin/users' },
-      { key: 'metrics',   label: '指标管理', icon: '◇', to: '/admin/metrics' },
-      { key: 'semesters', label: '学期管理', icon: '▫', to: '/admin/semesters' },
-      { key: 'standards', label: '评分标准', icon: '◎', to: '/admin/standards' },
+      { key: 'school-home',          label: '首页',     icon: '◈', to: '/school/dashboard' },
+      { key: 'school-progress',      label: '全校进度', icon: '◉', to: '/school/progress' },
+      { key: 'school-audit',         label: '审核管理', icon: '◆', to: '/school/audit' },
+      { key: 'school-users',         label: '用户管理', icon: '◇', to: '/school/users' },
+      { key: 'school-semesters',     label: '学期管理', icon: '◎', to: '/school/semesters' },
+      { key: 'school-colleges',      label: '学院管理', icon: '▪', to: '/school/colleges' },
+      { key: 'school-announcements', label: '公告管理', icon: '◐', to: '/school/announcements' },
     ]
   }
+  if (isCollegeAdmin.value) {
+    return [
+      { key: 'college-home',          label: '首页',     icon: '◈', to: '/college/dashboard' },
+      { key: 'college-progress',      label: '学院进度', icon: '◉', to: '/college/progress' },
+      { key: 'college-audit',         label: '审核管理', icon: '◆', to: '/college/audit' },
+      { key: 'college-metrics',       label: '标准管理', icon: '▫', to: '/college/metrics' },
+      { key: 'college-users',         label: '用户管理', icon: '◇', to: '/college/users' },
+      { key: 'college-announcements', label: '公告管理', icon: '◐', to: '/college/announcements' },
+    ]
+  }
+  if (isCounselor.value) {
+    return [
+      { key: 'counselor-home',          label: '工作台', icon: '◈', to: '/counselor/dashboard' },
+      { key: 'counselor-announcements', label: '公告管理', icon: '◐', to: '/counselor/announcements' },
+    ]
+  }
+  if (isCommittee.value) {
+    return [
+      { key: 'committee-home', label: '工作台', icon: '◈', to: '/committee/dashboard' },
+      {
+        key: 'personal-group', label: '个人填报', icon: '◆', group: true,
+        children: [
+          { key: 'committee-welcome',      label: '个人成绩', icon: '◉', to: '/committee/welcome' },
+          { key: 'committee-submission',   label: '我的填报', icon: '◆', to: '/committee/submission' },
+          { key: 'committee-applications', label: '我的申请', icon: '◎', to: '/committee/applications' },
+          { key: 'committee-simulate',     label: '模拟综测', icon: '◇', to: '/committee/simulate' },
+        ]
+      },
+      {
+        key: 'class-group', label: '班级审核', icon: '◉', group: true,
+        children: [
+          { key: 'committee-audit',    label: '班级审核', icon: '◉', to: '/committee/audit' },
+          { key: 'committee-progress', label: '填报进度', icon: '◇', to: '/committee/progress' },
+          { key: 'committee-submit',   label: '提交辅导员', icon: '▫', to: '/committee/submit' },
+          { key: 'committee-users',    label: '班级成员', icon: '▪', to: '/committee/users' },
+        ]
+      },
+      { key: 'committee-standards', label: '评分标准', icon: '▸', to: '/committee/standards' },
+    ]
+  }
+  // student（默认）
   return [
-    { key: 'welcome',     label: '首页',     icon: '◈', to: '/student/welcome' },
-    { key: 'submission',  label: '综测填报', icon: '◉', to: '/student/submission' },
-    { key: 'applications',label: '我的申请', icon: '◎', to: '/student/applications' },
-    { key: 'simulate',    label: '冲刺模拟', icon: '◆', to: '/student/simulate' },
-    { key: 'standards',   label: '评分标准', icon: '◇', to: '/student/standards' },
+    { key: 'welcome',      label: '首页',     icon: '◈', to: '/student/welcome' },
+    { key: 'submission',   label: '综测填报', icon: '◉', to: '/student/submission' },
+    { key: 'applications', label: '我的申请', icon: '◎', to: '/student/applications' },
+    { key: 'simulate',     label: '冲刺模拟', icon: '◆', to: '/student/simulate' },
+    { key: 'standards',    label: '评分标准', icon: '◇', to: '/student/standards' },
   ]
 })
 
@@ -278,7 +353,9 @@ provide('auditInitTab', auditInitTab)
 
 function goAudit(tab) {
   auditInitTab.value = tab
-  router.push('/admin/audit')
+  if (isSchoolAdmin.value) router.push('/school/audit')
+  else if (isCommittee.value) router.push('/committee/audit')
+  else router.push('/school/audit')
 }
 
 onMounted(() => { if (isAdmin.value) { fetchAdminStats(); fetchLoginLogs(); fetchAnnouncements(); fetchClassList() } })
@@ -352,19 +429,49 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
       </div>
 
       <nav class="sidebar-nav">
-        <div class="nav-group-label" v-if="!isAdmin">学生功能</div>
-        <div class="nav-group-label" v-if="isAdmin">管理功能</div>
-        <button
-          v-for="item in navItems"
-          :key="item.key"
-          class="nav-item"
-          :class="{ active: activeMenu === item.key }"
-          @click="router.push(item.to)"
-        >
-          <span class="nav-icon">{{ item.icon }}</span>
-          <span class="nav-label">{{ item.label }}</span>
-          <span class="nav-active-bar" v-if="activeMenu === item.key"></span>
-        </button>
+        <div class="nav-group-label" v-if="isStudent">学生功能</div>
+        <div class="nav-group-label" v-if="isCommittee">班委功能</div>
+        <div class="nav-group-label" v-if="isCounselor">辅导员功能</div>
+        <div class="nav-group-label" v-if="isCollegeAdmin">院学工办功能</div>
+        <div class="nav-group-label" v-if="isSchoolAdmin">校学工办功能</div>
+        <template v-for="item in navItems" :key="item.key">
+          <!-- 分组项 -->
+          <template v-if="item.group">
+            <button
+              class="nav-item nav-group-header"
+              :class="{ 'group-active': isChildActive(item) }"
+              @click="toggleGroup(item.key)"
+            >
+              <span class="nav-icon">{{ item.icon }}</span>
+              <span class="nav-label">{{ item.label }}</span>
+              <span class="nav-group-arrow" :class="{ expanded: isGroupExpanded(item.key) }">›</span>
+            </button>
+            <template v-if="isGroupExpanded(item.key)">
+              <button
+                v-for="child in item.children"
+                :key="child.key"
+                class="nav-item nav-subitem"
+                :class="{ active: activeMenu === child.key }"
+                @click="router.push(child.to)"
+              >
+                <span class="nav-icon">{{ child.icon }}</span>
+                <span class="nav-label">{{ child.label }}</span>
+                <span class="nav-active-bar" v-if="activeMenu === child.key"></span>
+              </button>
+            </template>
+          </template>
+          <!-- 普通项 -->
+          <button
+            v-else
+            class="nav-item"
+            :class="{ active: activeMenu === item.key }"
+            @click="router.push(item.to)"
+          >
+            <span class="nav-icon">{{ item.icon }}</span>
+            <span class="nav-label">{{ item.label }}</span>
+            <span class="nav-active-bar" v-if="activeMenu === item.key"></span>
+          </button>
+        </template>
       </nav>
 
       <div class="sidebar-footer">
@@ -404,6 +511,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
           </button>
         </div>
       </div>
+      <BeianFooter class="sidebar-beian" />
     </aside>
 
     <!-- 主内容 -->
@@ -420,7 +528,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
           <button class="ann-close" @click="closeAnn(ann.id)">×</button>
         </div>
       </TransitionGroup>
-
+
       <Transition name="page" mode="out-in">
         <div :key="activeMenu" class="page-slot">
       <div v-if="activeMenu === 'welcome'" class="welcome-view">
@@ -704,15 +812,243 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 
             <!-- 审核管理 -->
       <Audit v-else-if="activeMenu === 'audit' && isAdmin" />
+      <SchoolAudit v-else-if="activeMenu === 'school-audit'" />
+      <CollegeAudit v-else-if="activeMenu === 'college-audit'" />
+      <SchoolAudit v-else-if="activeMenu === 'counselor-audit'" />
+      <Audit v-else-if="activeMenu === 'committee-audit'" :selfUserId="user.id" />
 
       <!-- 用户管理 -->
       <UserManage v-else-if="activeMenu === 'users' && isAdmin" />
+      <UserManage v-else-if="activeMenu === 'school-users'" />
+      <UserManage v-else-if="activeMenu === 'college-users'" />
+      <UserManage v-else-if="activeMenu === 'committee-users'" />
 
       <!-- 指标管理 -->
       <MetricsManage v-else-if="activeMenu === 'metrics' && isAdmin" />
+      <MetricsManage v-else-if="activeMenu === 'school-metrics'" />
+      <MetricsManage v-else-if="activeMenu === 'college-metrics'" />
 
       <!-- 学期管理 -->
       <SemesterManage v-else-if="activeMenu === 'semesters' && isAdmin" />
+      <SemesterManage v-else-if="activeMenu === 'school-semesters'" />
+
+      <!-- 班委填报（班委也是学生） -->
+      <Submission v-else-if="activeMenu === 'committee-submission'" @back="router.push('/committee/dashboard')" />
+      <MyApps v-else-if="activeMenu === 'committee-applications'" />
+      <SimulatePanel v-else-if="activeMenu === 'committee-simulate'" />
+      <div v-else-if="activeMenu === 'committee-welcome'" class="welcome-view">
+        <div class="welcome-top">
+          <div class="welcome-eyebrow">PERSONAL SCORE</div>
+          <h1 class="welcome-name">{{ user.name }}</h1>
+          <div class="welcome-divider"></div>
+          <p class="welcome-desc">
+            以下为你作为班委同学的个人综测成绩，<br/>填报、申请与模拟功能在「个人填报」栏目中。
+          </p>
+        </div>
+        <div class="score-dashboard">
+          <div class="score-total-block">
+            <div class="score-total-label">当前综测总分</div>
+            <div class="score-total-num" v-if="currentScore !== null">{{ currentScore }}<span class="score-total-unit">/100</span></div>
+            <div class="score-total-num placeholder" v-else>—</div>
+            <div class="score-total-bar">
+              <div class="score-total-fill" :style="{ width: currentScore !== null ? Math.min(currentScore, 100) + '%' : '0%' }"></div>
+            </div>
+          </div>
+          <div class="score-breakdown" v-if="scoreDetail && currentScore !== null">
+            <div class="breakdown-item">
+              <div class="breakdown-header">
+                <span class="breakdown-label">学习成绩</span>
+                <span class="breakdown-val">{{ scoreDetail.academic }}<span class="breakdown-max">/60</span></span>
+              </div>
+              <div class="breakdown-bar"><div class="breakdown-fill academic" :style="{ width: (scoreDetail.academic / 60 * 100) + '%' }"></div></div>
+            </div>
+            <div class="breakdown-item">
+              <div class="breakdown-header">
+                <span class="breakdown-label">思想道德</span>
+                <span class="breakdown-val">{{ scoreDetail.moral }}<span class="breakdown-max">/25</span></span>
+              </div>
+              <div class="breakdown-bar"><div class="breakdown-fill moral" :style="{ width: (scoreDetail.moral / 25 * 100) + '%' }"></div></div>
+            </div>
+            <div class="breakdown-item">
+              <div class="breakdown-header">
+                <span class="breakdown-label">体美劳育</span>
+                <span class="breakdown-val">{{ scoreDetail.physical }}<span class="breakdown-max">/15</span></span>
+              </div>
+              <div class="breakdown-bar"><div class="breakdown-fill physical" :style="{ width: (scoreDetail.physical / 15 * 100) + '%' }"></div></div>
+            </div>
+          </div>
+          <div class="score-empty" v-else>
+            <span class="score-empty-icon">◎</span>
+            <span>暂无已审核得分</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 班委评分标准 -->
+      <div v-else-if="activeMenu === 'committee-standards'" class="standards-view">
+        <div class="std-head">
+          <div class="std-title">评分标准</div>
+          <div class="std-hint">综合测评计分办法（2024版试行）· 邯郸学院信息工程学院</div>
+        </div>
+        <div class="std-divider"></div>
+        <div class="std-body">
+          <section class="std-section">
+            <div class="std-section-head" style="cursor:default">
+              <div class="std-l1">总分构成（100分）</div>
+            </div>
+            <div class="std-section-body">
+            <table class="std-table">
+              <thead><tr><th>类别</th><th>分值</th><th>说明</th></tr></thead>
+              <tbody>
+                <tr><td>学习成绩</td><td>60分</td><td>专业成绩50分 + 专业技能10分</td></tr>
+                <tr><td>思想道德素质</td><td>25分</td><td>基础分8分 + 实践17分</td></tr>
+                <tr><td>体美劳素质</td><td>15分</td><td>实践15分（无基础分）</td></tr>
+              </tbody>
+            </table>
+            </div>
+          </section>
+
+          <section class="std-section">
+            <div class="std-section-head" @click="stdOpen.academic = !stdOpen.academic">
+              <div class="std-l1">学习成绩（60分）</div>
+              <span class="std-section-toggle" :class="{ open: stdOpen.academic }">▾</span>
+            </div>
+            <Transition name="std-body">
+            <div class="std-section-body" v-show="stdOpen.academic">
+            <div class="std-l2">专业成绩（50分）</div>
+            <p class="std-p">所有必修课平均分 × 50%（不含公共选修课）</p>
+            <div class="std-l2">专业技能加减分项（上限10分）</div>
+            <table class="std-table">
+              <thead><tr><th>项目</th><th>计分规则</th><th>上限</th></tr></thead>
+              <tbody>
+                <tr><td>不及格课程</td><td>每门 −2分</td><td>—</td></tr>
+                <tr><td>未参加教学实践</td><td>每次 −2分</td><td>—</td></tr>
+                <tr><td>英语四级（CET-4）</td><td>+4分，仅计一次</td><td>—</td></tr>
+                <tr><td>英语六级（CET-6）</td><td>+6分，仅计一次</td><td>—</td></tr>
+                <tr><td>普通话水平测试</td><td>一甲 +3.5 / 一乙 +3 / 二甲 +2.5 / 二乙 +2，仅计一次</td><td>—</td></tr>
+                <tr><td>计算机等级证书</td><td>一级 +1 / 二级 +3 / 三级 +4 / 四级 +6，仅计一次</td><td>—</td></tr>
+                <tr><td>职业资格证书</td><td>每本+3分</td><td>6分</td></tr>
+                <tr><td>团体学科竞赛（前7名）</td><td>国家：一8/二7/三6/四5/参与4；省：一6/二5/三4/四3/参与2；市：一5/二4.5/三3.5/四2.5/参与1.5；校：一4/二3.5/三3/四2/参与1；院：一3/二2.5/三2/四1/参与0.5</td><td>8分</td></tr>
+                <tr><td>个人学科竞赛</td><td>国家：一10/二9/三8/四7/参与4；省：一8/二7/三6/四5/参与3；市：一6/二5/三4/四3/参与2；校：一5/二4/三3/四2/参与1；院：一4/二3/三2/四1.5/参与1</td><td>10分</td></tr>
+                <tr><td>创新创业项目（团队前7）</td><td>国家级 8分 / 省级 6分 / 校级 5分</td><td>8分</td></tr>
+                <tr><td>社会实践（团队前7）</td><td>国家级 8分 / 省级 6分 / 市级或校级 5分 / 院级 3分</td><td>8分</td></tr>
+                <tr><td>社会实践（个人）</td><td>国家级 10分 / 省级 8分 / 市级或校级 6分 / 院级 4分</td><td>10分</td></tr>
+                <tr><td>论文发表（A类）</td><td>第1作者10/第2作者8/第3作者6/其他4分</td><td rowspan="5">10分</td></tr>
+                <tr><td>论文发表（B类）</td><td>第1作者8/第2作者6/第3作者4/其他2分</td></tr>
+                <tr><td>论文发表（C类）</td><td>第1作者6/第2作者5/第3作者4/其他2分</td></tr>
+                <tr><td>论文发表（D类）</td><td>第1作者5/第2作者4/第3作者3/其他1分</td></tr>
+                <tr><td>论文发表（E类）</td><td>第1作者4/第2作者3/第3作者2/其他0.5分</td></tr>
+                <tr><td>教师科研项目</td><td>每项 +2分</td><td>6分</td></tr>
+                <tr><td>创业孵化项目</td><td>每项 +2分</td><td>4分</td></tr>
+                <tr><td>专利（发明专利）</td><td>+10分</td><td rowspan="2">10分</td></tr>
+                <tr><td>专利（实用新型/软件著作权/外观设计）</td><td>每项 +2分</td></tr>
+              </tbody>
+            </table>
+            </div>
+            </Transition>
+          </section>
+
+          <section class="std-section">
+            <div class="std-section-head" @click="stdOpen.moral = !stdOpen.moral">
+              <div class="std-l1">思想道德素质（25分）</div>
+              <span class="std-section-toggle" :class="{ open: stdOpen.moral }">▾</span>
+            </div>
+            <Transition name="std-body">
+            <div class="std-section-body" v-show="stdOpen.moral">
+            <div class="std-l2">基础分（8分）</div>
+            <p class="std-p">满足6项基本行为规范得满分8分</p>
+            <div class="std-l2">实践分（17分）各项上限</div>
+            <table class="std-table">
+              <thead><tr><th>项目</th><th>计分规则</th><th>上限</th></tr></thead>
+              <tbody>
+                <tr><td>政治活动（讲座/会议/党团日）</td><td>每次 +0.5分</td><td>10分</td></tr>
+                <tr><td>马克思主义培训</td><td>每次 +0.5分</td><td>5分</td></tr>
+                <tr><td>文明宿舍（校级）</td><td>+3分</td><td rowspan="3">6分</td></tr>
+                <tr><td>文明宿舍（院级）</td><td>+2分</td></tr>
+                <tr><td>文明宿舍（流动红旗）</td><td>每人每次 +1分</td></tr>
+                <tr><td>班级职务</td><td>班长/团支书 +3 / 学委 +2 / 其他班委/宿舍长 +1 / 课代表/通信员 +0.5，同时担任多职取最高分</td><td>10分</td></tr>
+                <tr><td>学生会职务</td><td>第一负责人 +5 / 第二三负责人 +4 / 部门负责人 +3 / 干事 +1，同时担任多职取最高分</td><td>10分</td></tr>
+                <tr><td>社团干部</td><td>第一负责人 +3 / 第二负责人 +2 / 干事 +1，同时担任多职取最高分</td><td>—</td></tr>
+                <tr><td>学校干部</td><td>部长及以上 +5 / 委员 +3，同时担任多职取最高分</td><td>—</td></tr>
+                <tr><td>政治竞赛（团队前7）</td><td>同学科竞赛团体规则</td><td>8分</td></tr>
+                <tr><td>政治竞赛（个人）</td><td>同学科竞赛个人规则</td><td>10分</td></tr>
+                <tr><td>志愿服务</td><td>每次 +0.5分</td><td>5分</td></tr>
+                <tr><td>荣誉称号</td><td>国家级 +6 / 省级 +5 / 市级 +4 / 校级 +3 / 院级 +1~2分</td><td>10分</td></tr>
+              </tbody>
+            </table>
+            </div>
+            </Transition>
+          </section>
+
+          <section class="std-section">
+            <div class="std-section-head" @click="stdOpen.physical = !stdOpen.physical">
+              <div class="std-l1">体美劳素质（15分）</div>
+              <span class="std-section-toggle" :class="{ open: stdOpen.physical }">▾</span>
+            </div>
+            <Transition name="std-body">
+            <div class="std-section-body" v-show="stdOpen.physical">
+            <div class="std-l2">实践分（15分）各项上限</div>
+            <table class="std-table">
+              <thead><tr><th>项目</th><th>计分规则</th><th>上限</th></tr></thead>
+              <tbody>
+                <tr><td>青年志愿服务</td><td>每次 +1分</td><td>5分</td></tr>
+                <tr><td>加入社团/协会</td><td>每个 +2分</td><td>4分</td></tr>
+                <tr><td>体育竞赛（团队前7）</td><td>同学科竞赛团体规则</td><td>8分</td></tr>
+                <tr><td>体育竞赛（个人）</td><td>同学科竞赛个人规则</td><td>10分</td></tr>
+                <tr><td>文艺竞赛（团队前7）</td><td>同学科竞赛团体规则</td><td>8分</td></tr>
+                <tr><td>文艺竞赛（个人）</td><td>同学科竞赛个人规则</td><td>10分</td></tr>
+                <tr><td>观看学校/学院文体活动</td><td>每次 +0.3分</td><td>6分</td></tr>
+                <tr><td>集体劳动（10人以上）</td><td>每次 +0.5分</td><td>5分</td></tr>
+                <tr><td>科普宣传活动</td><td>每次 +1分</td><td>4分</td></tr>
+              </tbody>
+            </table>
+            </div>
+            </Transition>
+          </section>
+
+          <section class="std-section">
+            <div class="std-section-head" @click="stdOpen.notes = !stdOpen.notes">
+              <div class="std-l1">重要说明</div>
+              <span class="std-section-toggle" :class="{ open: stdOpen.notes }">▾</span>
+            </div>
+            <Transition name="std-body">
+            <div class="std-section-body" v-show="stdOpen.notes">
+            <ul class="std-list">
+              <li>团体竞赛仅排名前7名成员计分，其余成员不计分</li>
+              <li>一次性证书（英语/普通话/计算机等级）仅在首次获得时计分，重复取得不重复计分</li>
+              <li>班级职务、学生会职务、社团干部同时担任多个时，各组内仅取最高分职务计分</li>
+              <li>专业技能分（10分）为加减分综合结果，不设下限（可为负数）</li>
+              <li>论文发表按发表刊物级别（A/B/C/D/E类）和作者排名综合计分，同类上限10分</li>
+              <li>专利发明专利与实用新型/软件著作权/外观设计专利合并上限10分</li>
+              <li>填报时间：每学期开学后两周内，截止后不再受理新申报</li>
+              <li>所有申报项目均需提供相应证明材料（证书、获奖证明等），审核通过后方可计分</li>
+            </ul>
+            </div>
+            </Transition>
+          </section>
+        </div>
+      </div>
+
+      <!-- 校学工办端专属面板 -->
+      <SchoolHome v-else-if="activeMenu === 'school-home'" />
+      <WorkflowProgress v-else-if="activeMenu === 'school-progress'" />
+      <CollegesManage v-else-if="activeMenu === 'school-colleges'" />
+      <CounselorClassesManage v-else-if="activeMenu === 'school-counselor-classes'" />
+      <AnnouncementsManage v-else-if="activeMenu === 'school-announcements'" />
+
+      <!-- 院学工办端专属面板 -->
+      <CollegeHome v-else-if="activeMenu === 'college-home'" />
+      <WorkflowProgress v-else-if="activeMenu === 'college-progress'" />
+      <AnnouncementsManage v-else-if="activeMenu === 'college-announcements'" />
+
+      <!-- 辅导员端专属面板 -->
+      <CounselorHome v-else-if="activeMenu === 'counselor-home'" />
+      <AnnouncementsManage v-else-if="activeMenu === 'counselor-announcements'" />
+
+      <!-- 班委端专属面板 -->
+      <CommitteeHome v-else-if="activeMenu === 'committee-home'" />
+      <WorkflowProgress v-else-if="activeMenu === 'committee-progress'" />
+      <CommitteeSubmit v-else-if="activeMenu === 'committee-submit'" />
 
       <!-- 评分标准 -->
       <div v-else-if="activeMenu === 'standards'" class="standards-view">
@@ -975,6 +1311,8 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 }
 .nav-item.active .nav-icon { opacity: 1; color: #C8392B; }
 .nav-label { flex: 1; }
+.nav-subitem { padding-left: 40px; font-size: 12.5px; }
+.nav-subitem .nav-icon { opacity: 0.5; font-size: 10px; }
 
 /* 底部：主题切换 + 用户信息 */
 .sidebar-footer {
@@ -983,6 +1321,12 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.sidebar-beian {
+  --text-faint: rgba(255,255,255,0.25);
+  --text-muted: rgba(255,255,255,0.45);
+  padding: 8px 16px 16px;
+  border-top: 1px solid var(--sidebar-border);
 }
 
 /* 主题 toggle */

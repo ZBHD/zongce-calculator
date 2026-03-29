@@ -71,7 +71,7 @@ onMounted(async () => {
         countdownTimer = setInterval(() => { now.value = Date.now() }, 30000)
       }
     }
-  } catch {}
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
   try {
     const { data } = await axios.get(`${API}/metrics`, { headers: { Authorization: `Bearer ${token}` } })
     categories.value = data.data
@@ -94,8 +94,8 @@ onMounted(async () => {
           }
         }
       }
-  } catch {
-    ElMessage.error('加载指标失败')
+  } catch (e) {
+    ElMessage.error('加载指标失败：' + (e.response?.data?.message || e.message))
     loading.value = false
     return
   }
@@ -170,7 +170,7 @@ onMounted(async () => {
         }
       }
     }
-  } catch {}
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
   loading.value = false
 })
 
@@ -283,7 +283,7 @@ function scheduleSaveDraft() {
         { draft_data: { formState: formState.value, groupState: groupState.value } },
         { headers }
       )
-    } catch {}
+    } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
   }, 1500)
 }
 
@@ -395,7 +395,7 @@ async function handleSubmit() {
     const selectedMetricIds = new Set(selected.map(x => x.metric_id))
     for (const [metricId, appId] of Object.entries(submittedApps.value)) {
       if (submittedMetricIds.value.has(Number(metricId)) && selectedMetricIds.has(Number(metricId))) {
-        try { await axios.delete(`${API}/applications/${appId}`, { headers }) } catch {}
+        try { await axios.delete(`${API}/applications/${appId}`, { headers }) } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
       }
     }
     let ok = 0
@@ -431,7 +431,7 @@ async function handleSubmit() {
         submittedMetricIds.value = ids
         approvedMetricIds.value = approvedIds
       }
-    } catch {}
+    } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
     for (const key of Object.keys(formState.value)) {
       if (approvedMetricIds.value.has(Number(key))) continue  // 已审核通过保留
       const s = formState.value[key]

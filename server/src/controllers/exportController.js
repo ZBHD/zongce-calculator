@@ -11,18 +11,37 @@ const UPLOADS_DIR = path.join(__dirname, '../../uploads');
 async function exportMaterials(req, res) {
   try {
     const { semesterId } = req.params;
+    const role = req.user.role;
 
-    const [rows] = await pool.query(
-      `SELECT a.attachment_urls, m.name AS metric_name, u.student_id, u.name AS student_name
+    let query = `SELECT a.attachment_urls, m.name AS metric_name, u.student_id, u.name AS student_name
        FROM applications a
        JOIN users u ON a.user_id = u.id
        JOIN metrics m ON a.metric_id = m.id
-       WHERE a.semester_id = ? AND a.status = 'approved' AND a.attachment_urls IS NOT NULL AND a.attachment_urls != 'null' AND a.attachment_urls != '[]'`,
-      [semesterId]
-    );
+       WHERE a.semester_id = ? AND a.status = 'approved' AND a.attachment_urls IS NOT NULL AND a.attachment_urls != 'null' AND a.attachment_urls != '[]'`;
+    const params = [semesterId];
 
+    if (role === 'class_committee') {
+      query += ' AND u.class_name = ?';
+      params.push(req.user.class_name);
+    } else if (role === 'counselor') {
+      const [ccRows] = await pool.query('SELECT class_name FROM counselor_classes WHERE counselor_id=?', [req.user.id]);
+      const classNames = ccRows.map(r => r.class_name);
+      if (classNames.length === 0) return res.status(403).json({ success: false, message: '无管辖班级' });
+      query += ` AND u.class_name IN (${classNames.map(() => '?').join(',')})`;
+      params.push(...classNames);
+    } else if (role === 'college_admin') {
+      query += ' AND u.college_id = (SELECT college_id FROM users WHERE id=?)';
+      params.push(req.user.id);
+    }
+
+    const [rows] = await pool.query(query, params);
+
+    const [semRows] = await pool.query('SELECT name FROM semesters WHERE id=?', [semesterId]);
+    const semName = semRows.length ? semRows[0].name : `学期${semesterId}`;
+    const className = role === 'class_committee' ? req.user.class_name : '';
+    const zipFname = className ? `${className}${semName}佐证材料.zip` : `佐证材料_${semName}.zip`;
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="materials_semester${semesterId}.zip"`);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(zipFname)}`);
 
     const archive = archiver('zip', { zlib: { level: 6 } });
     archive.on('error', err => { throw err; });
@@ -231,15 +250,71 @@ async function buildRankingBuffer(semesterId, className) {
   }
   const sorted = Object.values(studentMap).map(s => ({ ...s, total: Math.round((s.academic + s.moral + s.physical) * 100) / 100 })).sort((a, b) => b.total - a.total);
   sorted.forEach((s, i) => { s.rank = i + 1; });
+  // 各分类内部排名
+  const acadSorted = [...sorted].sort((a,b) => b.academic - a.academic); acadSorted.forEach((s,i) => { s.academicRank = i+1; });
+  const moralSorted = [...sorted].sort((a,b) => b.moral - a.moral); moralSorted.forEach((s,i) => { s.moralRank = i+1; });
+  const physSorted = [...sorted].sort((a,b) => b.physical - a.physical); physSorted.forEach((s,i) => { s.physicalRank = i+1; });
   const students = sorted.slice().sort((a, b) => a.student_id.localeCompare(b.student_id));
+
   const workbook = new ExcelJS.Workbook();
   const ws = workbook.addWorksheet('综合成绩');
-  ws.mergeCells('A1:H1');
-  const t = ws.getCell('A1'); t.value = `${semName} ${className} 综合测评成绩表`; t.font = { bold: true, size: 13 }; t.alignment = { horizontal: 'center' };
-  ws.getRow(1).height = 36;
-  ws.getRow(2).values = ['序号','学号','姓名','班级','学习成绩','思想道德','体美劳','总分','排名'];
-  ws.getRow(2).font = { bold: true };
-  students.forEach((s, i) => ws.addRow([i+1, s.student_id, s.name, s.class_name, s.academic, s.moral, s.physical, s.total, s.rank]));
+
+  const border = {
+    top: {style:'thin'}, left: {style:'thin'},
+    bottom: {style:'thin'}, right: {style:'thin'}
+  };
+  const centerAlign = { horizontal: 'center', vertical: 'middle', wrapText: true };
+
+  // 行1：标题，合并 A1:K1
+  ws.mergeCells('A1:K1');
+  const t = ws.getCell('A1');
+  t.value = `${semName}\n${className}综合测评排名`;
+  t.font = { bold: true, size: 13 };
+  t.alignment = centerAlign;
+  t.border = border;
+  ws.getRow(1).height = 40;
+
+  // 行2+3 表头合并
+  ws.mergeCells('A2:A3'); ws.mergeCells('B2:B3'); ws.mergeCells('C2:C3');
+  ws.mergeCells('D2:E2'); ws.mergeCells('F2:G2'); ws.mergeCells('H2:I2');
+  ws.mergeCells('J2:J3'); ws.mergeCells('K2:K3');
+
+  const headers2 = [
+    {col:'A', val:'序号'}, {col:'B', val:'学号'}, {col:'C', val:'姓名'},
+    {col:'D', val:'学习成绩'}, {col:'F', val:'思想道德素质'}, {col:'H', val:'体美劳素质'},
+    {col:'J', val:'总分'}, {col:'K', val:'排名'}
+  ];
+  headers2.forEach(({col, val}) => {
+    const c = ws.getCell(`${col}2`);
+    c.value = val; c.font = {bold:true}; c.alignment = centerAlign; c.border = border;
+  });
+  ws.getRow(2).height = 20;
+
+  const headers3 = [
+    {col:'D', val:'总分'}, {col:'E', val:'排名'},
+    {col:'F', val:'总分'}, {col:'G', val:'排名'},
+    {col:'H', val:'总分'}, {col:'I', val:'排名'}
+  ];
+  headers3.forEach(({col, val}) => {
+    const c = ws.getCell(`${col}3`);
+    c.value = val; c.font = {bold:true}; c.alignment = centerAlign; c.border = border;
+  });
+  // 行3合并单元格的边框补充
+  ['A3','B3','C3','J3','K3'].forEach(addr => {
+    ws.getCell(addr).border = border;
+  });
+  ws.getRow(3).height = 18;
+
+  // 数据行
+  students.forEach((s, i) => {
+    const row = ws.addRow([i+1, s.student_id, s.name, s.academic, s.academicRank, s.moral, s.moralRank, s.physical, s.physicalRank, s.total, s.rank]);
+    row.eachCell(cell => { cell.alignment = centerAlign; cell.border = border; });
+  });
+
+  // 列宽
+  ws.columns = [
+    {width:6},{width:16},{width:10},{width:8},{width:6},{width:10},{width:6},{width:8},{width:6},{width:8},{width:6}
+  ];
   return workbook.xlsx.writeBuffer();
 }
 
@@ -257,12 +332,27 @@ async function buildAcademicBuffer(semesterId, className) {
   const allSorted = [...rows].sort((a,b)=>(parseFloat(b.academic_total)||0)-(parseFloat(a.academic_total)||0));
   const rankMap = {}; allSorted.forEach((s,i)=>{ rankMap[s.student_id]=i+1; });
   const workbook = new ExcelJS.Workbook();
-  const ws = workbook.addWorksheet('学习成绩');
+  const ws = workbook.addWorksheet('学业成绩');
+  const border = { top:{style:'thin'}, left:{style:'thin'}, bottom:{style:'thin'}, right:{style:'thin'} };
+  const centerAlign = { horizontal:'center', vertical:'middle', wrapText:true };
   ws.mergeCells('A1:E1');
-  const t = ws.getCell('A1'); t.value = `${semName} ${className} 学习成绩排名`; t.font = { bold: true, size: 13 }; t.alignment = { horizontal: 'center' };
-  ws.getRow(1).height = 36;
-  ws.getRow(2).values = ['序号','学号','姓名','总计','排名']; ws.getRow(2).font = { bold: true };
-  rows.forEach((s,i)=>ws.addRow([i+1, s.student_id, s.student_name, parseFloat(s.academic_total)||0, rankMap[s.student_id]]));
+  const t = ws.getCell('A1');
+  t.value = `${semName}\n${className}学习成绩排名`;
+  t.font = { bold: true, size: 13 };
+  t.alignment = centerAlign;
+  t.border = border;
+  ws.getRow(1).height = 40;
+  ['A2','B2','C2','D2','E2'].forEach((addr, i) => {
+    const c = ws.getCell(addr);
+    c.value = ['序号','学号','姓名','总计','排名'][i];
+    c.font = {bold:true}; c.alignment = centerAlign; c.border = border;
+  });
+  ws.getRow(2).height = 20;
+  rows.forEach((s,i)=>{
+    const row = ws.addRow([i+1, s.student_id, s.student_name, parseFloat(s.academic_total)||0, rankMap[s.student_id]]);
+    row.eachCell(cell => { cell.alignment = centerAlign; cell.border = border; });
+  });
+  ws.columns = [{width:6},{width:16},{width:10},{width:10},{width:6}];
   return workbook.xlsx.writeBuffer();
 }
 
@@ -303,11 +393,11 @@ async function exportCollegePackage(req, res) {
     archive.on('error', err => { throw err; });
     archive.pipe(res);
 
+    const rootDir = `${collegeName}_综测材料包`;
     for (const className of classes) {
-      // 从班级名提取年级（前4个数字，如2201→2022级，取前两位加20）
-      const gradeMatch = className.match(/(\d{2})(\d{2})/);
-      const grade = gradeMatch ? `20${gradeMatch[1]}级` : '其他年级';
-      const prefix = `${collegeName}/${grade}/${className}`;
+      const gradeMatch = className.match(/(\d{4})/);
+      const grade = gradeMatch ? `${gradeMatch[1]}级` : '其他年级';
+      const prefix = `${rootDir}/${grade}/${className}`;
 
       // 综测排名xlsx
       try {
@@ -526,10 +616,13 @@ async function exportCounselorClassPackage(req, res) {
 async function exportRanking(req, res) {
   try {
     const { semesterId } = req.params;
-    const className = req.query.class_name || '';
+    const className = req.query.class_name || (req.user.role === 'class_committee' ? req.user.class_name : '');
     const buf = await buildRankingBuffer(semesterId, className);
+    const [semRows] = await pool.query('SELECT name FROM semesters WHERE id=?', [semesterId]);
+    const semName = semRows.length ? semRows[0].name : `学期${semesterId}`;
+    const fname = className ? `${className}${semName}综合测评成绩排名.xlsx` : `${semName}综合测评成绩排名.xlsx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent('综测排名')}.xlsx`);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`);
     res.send(buf);
   } catch (e) {
     if (!res.headersSent) res.status(500).json({ success: false, message: e.message });
@@ -540,10 +633,13 @@ async function exportRanking(req, res) {
 async function exportAcademic(req, res) {
   try {
     const { semesterId } = req.params;
-    const className = req.query.class_name || '';
+    const className = req.query.class_name || (req.user.role === 'class_committee' ? req.user.class_name : '');
     const buf = await buildAcademicBuffer(semesterId, className);
+    const [semRows] = await pool.query('SELECT name FROM semesters WHERE id=?', [semesterId]);
+    const semName = semRows.length ? semRows[0].name : `学期${semesterId}`;
+    const fname = className ? `${className}${semName}学习成绩排名.xlsx` : `${semName}学习成绩排名.xlsx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent('学习成绩排名')}.xlsx`);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`);
     res.send(buf);
   } catch (e) {
     if (!res.headersSent) res.status(500).json({ success: false, message: e.message });

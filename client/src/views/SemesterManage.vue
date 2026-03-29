@@ -4,8 +4,12 @@ import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const token = localStorage.getItem('token')
-const ax = axios.create({ baseURL: API, headers: { Authorization: `Bearer ${token}` } })
+const ax = axios.create({ baseURL: API })
+ax.interceptors.request.use(cfg => {
+  const t = localStorage.getItem('token')
+  if (t) cfg.headers.Authorization = `Bearer ${t}`
+  return cfg
+})
 
 const list = ref([])
 const loading = ref(false)

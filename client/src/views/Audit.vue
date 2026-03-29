@@ -50,17 +50,20 @@ const batchRejectRemark = ref('')
 // 导出排名
 const exportingRanking = ref(false)
 const exportingAcademic = ref(false)
-const rankingClass = ref('')
 const activeSemesterId = ref(null)
+const activeSemesterName = ref('')
 async function loadActiveSemester() {
   try {
     const { data } = await axiosAuth.get('/semesters/active')
-    if (data.data?.id) activeSemesterId.value = data.data.id
+    if (data.data?.id) {
+      activeSemesterId.value = data.data.id
+      activeSemesterName.value = data.data.name || `学期${data.data.id}`
+    }
   } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
 const user = JSON.parse(localStorage.getItem('user') || '{}')
 const isCommittee = user.role === 'class_committee'
-
+const rankingClass = ref(isCommittee ? (user.class_name || '') : '')
 const classList = ref([])
 
 async function loadClasses() {
@@ -78,7 +81,7 @@ async function exportMaterials() {
     const url = URL.createObjectURL(res.data)
     const a = document.createElement('a')
     a.href = url
-    a.download = `佐证材料_学期${activeSemesterId.value}.zip`
+    a.download = `${rankingClass.value ? rankingClass.value : '全部班级'}${activeSemesterName.value}佐证材料.zip`
     a.click()
     URL.revokeObjectURL(url)
     exported.value = true
@@ -232,12 +235,12 @@ async function exportRanking(type) {
   flag.value = true
   try {
     const className = rankingClass.value || '全部班级'
-    const url = `/export/${type}/${activeSemesterId.value}${rankingClass.value ? '?class=' + encodeURIComponent(rankingClass.value) : ''}`
+    const url = `/export/${type}/${activeSemesterId.value}${rankingClass.value ? '?class_name=' + encodeURIComponent(rankingClass.value) : ''}`
     const res = await axiosAuth.get(url, { responseType: 'blob' })
     const blobUrl = URL.createObjectURL(res.data)
     const a = document.createElement('a')
     a.href = blobUrl
-    a.download = `${className}${type === 'ranking' ? '综合测评排名' : '学习成绩排名'}.xlsx`
+    a.download = `${className}${activeSemesterName.value}${type === 'ranking' ? '综合测评成绩排名' : '学习成绩排名'}.xlsx`
     a.click()
     URL.revokeObjectURL(blobUrl)
     ElMessage.success('下载成功')

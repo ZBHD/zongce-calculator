@@ -182,12 +182,18 @@ const barWidth = computed(() => {
 <style scoped>
 @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700&display=swap');
 
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
 .sim-root {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
 }
 
 .sim-fixed {

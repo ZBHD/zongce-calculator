@@ -3,7 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const token = localStorage.getItem('token')
+const token = () => localStorage.getItem('token')
 const user = JSON.parse(localStorage.getItem('user') || '{}')
 
 const realScore = ref(null)
@@ -58,11 +58,11 @@ async function fetchReal() {
   loading.value = true
   try {
     const semRes = await axios.get(`${API}/semesters/active`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token()}` },
     }).catch(() => ({ data: { data: { id: 1 } } }))
     const semId = semRes.data?.data?.id || 1
     const { data } = await axios.get(`${API}/calculate/from-db/${user.id}/${semId}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token()}` },
     })
     realScore.value = data.data
   } catch {
@@ -173,6 +173,8 @@ const filtered = computed(() =>
 </template>
 
 <style scoped>
+@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Lora:ital@0;1&display=swap');
+
 @keyframes pageFadeUp {
   from { opacity: 0; transform: translateY(14px); }
   to   { opacity: 1; transform: translateY(0); }
@@ -181,7 +183,7 @@ const filtered = computed(() =>
 .ms-wrap {
   padding-bottom: 24px;
   background: var(--m-bg);
-  min-height: 100dvh;
+  min-height: 100%;
   box-sizing: border-box;
   animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
 }
@@ -191,15 +193,16 @@ const filtered = computed(() =>
   top: 0;
   z-index: 10;
   background: var(--m-bg);
-  padding: calc(env(safe-area-inset-top) + 16px) 20px 0;
+  padding: 20px 20px 0;
   padding-bottom: 12px;
+  border-bottom: 1px solid var(--m-border);
 }
 
 .ms-header {
   display: flex; align-items: center; justify-content: space-between;
   margin-bottom: 10px;
 }
-.ms-title { font-size: 28px; font-weight: 700; color: var(--m-text); letter-spacing: -0.5px; }
+.ms-title { font-family: 'Lora', serif; font-size: 26px; font-weight: 400; color: var(--text); margin: 0; }
 .ms-score-pill {
   background: var(--m-accent);
   border-radius: 20px; padding: 6px 16px;

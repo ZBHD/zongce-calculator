@@ -51,11 +51,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **部署方式**：通过以下流程部署：
   1. 本地修改完成后，`git add` + `git commit` + `git push` 推送到 GitHub
   2. SSH 登录服务器后执行 `bash /www/wwwroot/zongce/deploy.sh`（脚本自动 pull、强制重写 .env、build、复制前端、重启后端）
-  3. **禁止用 scp 直接传文件**，统一走 git 流程
-  4. **前端部署目录**：`/www/wwwroot/personal_website/project/zongce/`（由 deploy.sh 自动复制）
-  5. **Nginx 配置**：`/etc/nginx/sites-enabled/personal_website`，`/project/zongce/` location 已配置 SPA 刷新支持
-  6. **deploy.sh 设计原则**：脚本存于服务器 `/www/wwwroot/zongce/deploy.sh`，不提交到 git（含明文密码）。每次部署在 git pull 之后立即强制重写 `.env`，彻底避免 git stash 还原占位符导致数据库连接失败（ER_ACCESS_DENIED_ERROR）
-  7. **验证部署成功**：`pm2 logs zongce-server --lines 5 --nostream` 确认 out.log 有「服务器运行在」，error.log 中若有 ER_ACCESS_DENIED_ERROR 需看时间戳，若是历史记录则不影响当前运行
+  3. **前端部署目录**：`/www/wwwroot/personal_website/project/zongce/`（由 deploy.sh 自动复制）
+  4. **Nginx 配置**：`/etc/nginx/sites-enabled/personal_website`，`/project/zongce/` location 已配置 SPA 刷新支持
+  5. **deploy.sh 设计原则**：脚本存于服务器 `/www/wwwroot/zongce/deploy.sh`，不提交到 git（含明文密码）。每次部署在 git pull 之后立即强制重写 `.env`，彻底避免 git stash 还原占位符导致数据库连接失败（ER_ACCESS_DENIED_ERROR）。**deploy.sh 使用单引号 heredoc（`<< 'ENVEOF'`）写入 .env**，确保密码中的 `&` 等特殊字符不被 shell 解释截断。如需更新 deploy.sh，用本地生成后 scp 上传，不要在 SSH 中用 sed/printf 拼接含特殊字符的密码。本地备份位于 `deploy.sh`（不提交 git）。
+  6. **验证部署成功**：`pm2 logs zongce-server --lines 5 --nostream` 确认 out.log 有「服务器运行在」，error.log 中若有 ER_ACCESS_DENIED_ERROR 需看时间戳，若是历史记录则不影响当前运行
 
 ## Development Commands
 
@@ -161,28 +160,6 @@ zongce-calculator_stable_version/
 | `metrics` | 指标项，`score_type`: fixed/tiered，含 `max_score`、`is_deduction`、`is_one_time` |
 | `applications` | 申报记录，含状态流转与 `appeal_count` |
 | `application_logs` | 申报操作时间轴 |
-
-## Agent Role Flow (角色流程)
-
-角色流程优化，极简 4 岗闭环链路，砍掉冗余轮次与重复沟通，全程仅 3 个核心执行阶段，适配个人/小团队。
-
-### 文档生成规范
-
-所有文档均生成至 `D:\personal_website\zongce-calculator_stable_version\logs` 目录，文件名格式：`{文档类型}_{日}_{月}_{年}_{时}_{分}_log{N}.md`（如 `CHANGELOG_23_3_26_11_29_log1.md`），`log{N}` 按生成顺序递增。**时间均使用北京时间（UTC+8）**。若 `logs` 目录不存在则先创建。
-
-### 整体流程总览
-
-用户触发启动 → 产品设计定需求与规范 → 前后端并行开发落地 → 项目收尾审计闭环，全程单轮完成对应职责，无多余对话轮次。
-
-### 分角色流程详情
-
-
-| 角色                      | 职责                                                                                          | 产出                                                                                 |
-| ----------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| **产品设计经理** (流程起点，用户驱动)  | 由用户指令触发，单轮完成「创新提案 + 产品设计」全流程：先输出至少 3 个创新点，经用户审核确认后，直接完成模板表结构设计、RESTful API 定义、前端 TS 类型声明    | `logs/INNOVATION_PROPOSAL_..._log{N}.md`、`server/API.md`、`client/src/api/types.ts` |
-| **后端开发工程师** (并行开发)      | 产品设计审核通过后启动，单轮完成「后端开发 + 测试」全流程：基于 API 文档完成数据库模型、接口逻辑、核心业务开发，同步编写后端单元测试与 API 测试              | 完整可运行后端代码、Postman 集合，测试通过率 100%                                                    |
-| **前端开发工程师** (并行开发)      | 与后端同步启动，单轮完成「前端开发 + 测试」全流程：基于 TS 类型与 API 规范，完成 API 客户端封装、页面开发，落地获批的创新功能，同步编写前端组件测试          | 完整可运行前端代码，无报错，测试通过率 100%                                                           |
-| **审计工程师** (全程跟进 + 最终闭环) | 每阶段结束后更新 `logs/CHANGELOG_..._log{N}.md`；前后端完成后单轮完成全量审计，输出 `logs/AUDIT_REPORT_..._log{N}.md` | 审计报告、变更日志，所有交付物齐全，完成项目闭环                                                           |
 
 
 ## Scoring Rules (Business Logic)
