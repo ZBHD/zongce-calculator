@@ -49,24 +49,39 @@
 ### 安全与基础设施 *(v0.0.12)*
 - CORS 白名单、登录速率限制、行级权限、分值校验、路径穿越防护等共 15 项安全加固
 
-### Bug 修复 *(v0.0.14)*
-- 辅导员手机端暗色模式文字/背景不可见：style.css 补充 --bg-card、--text-1/2/3 暗色变量定义 *(v0.0.14)*
-- 校学工办一键下载 zip 年级目录命名错误：改为直接取班级名前四位数字 *(v0.0.14)*
-
-### Bug 修复 *(v0.0.13)*
-- 下载按钮图标与文字垂直对齐修复（MyApps、Audit、CollegeAudit、SchoolAudit、MobileApps、CounselorMobileConfirm）*(v0.0.13)*
-- 申诉接口权限修复：school_admin / counselor 现可正常处理申诉 *(v0.0.13)*
-- 管理员查看他人报告权限修复：school_admin 可查看任意用户综测报告 *(v0.0.13)*
-
 ## 技术栈
 
-| 层 | 技术 |
+### 前端
+| 类别 | 技术 |
 |---|---|
-| 前端 | Vue 3.5 + Vite 8 + Element Plus 2.13 + Axios |
-| 后端 | Node.js + Express 4.18 + MySQL2 |
-| 数据库 | MariaDB 10.4 |
-| 鉴权 | JWT（Bearer Token）|
-| 文件处理 | multer + exceljs + pdfkit |
+| 框架 | Vue 3.5（Composition API + `<script setup>`）|
+| 构建工具 | Vite 8 |
+| UI 组件库 | Element Plus 2.13（桌面端）|
+| 路由 | Vue Router 4（扁平路由 + meta 驱动面板切换）|
+| HTTP 客户端 | Axios |
+| 移动端 | 纯 Vue 3 手机 H5，无 UI 库，自定义组件 |
+| 主题 | CSS 变量双主题（亮色/暗色），用户可切换并持久化 |
+
+### 后端
+| 类别 | 技术 |
+|---|---|
+| 运行时 | Node.js（CommonJS）|
+| 框架 | Express 4.18 |
+| 数据库驱动 | MySQL2（连接池）|
+| 数据库 | MariaDB 10.4，库名 `zongce_db` |
+| 鉴权 | JWT（`jsonwebtoken`），Bearer Token，存 localStorage |
+| 文件上传 | multer，支持 HEIC/WebP，存 `server/uploads/` |
+| Excel 导出 | ExcelJS（单元格合并、边框、居中对齐）|
+| ZIP 打包 | archiver |
+| PDF 生成 | pdfkit |
+| 进程管理 | PM2 |
+
+### 基础设施
+| 类别 | 技术 |
+|---|---|
+| Web 服务器 | Nginx（反向代理 + SPA History 模式支持）|
+| 部署 | 自动化 deploy.sh（git pull → 写入 .env → npm build → 复制 dist → pm2 restart）|
+| 安全 | CORS 白名单、登录速率限制、行级权限、分值校验、路径穿越防护等 15 项加固 |
 
 ## 更新日志
 
@@ -75,6 +90,7 @@
 - 一键下载 zip 结构：`xxx学院_综测材料包/2025级/班级名/`，年级取班级名前四位数字
 - 辅导员手机端首页班级卡片新增三个下载按钮（综测排名/学习成绩/材料包）
 - 修复辅导员手机端暗色模式不可见：补充 --bg-card、--text-1/2/3 全局 CSS 变量暗色定义
+- 修复辅导员手机端右上角图标按钮暗色模式下不可见：改用已定义的 CSS 变量
 
 ### v0.0.13 · 2026-03-28
 - 修复下载按钮图标垂直错位：所有下载按钮改为内联 SVG + flexbox 布局，图标与文字精准居中

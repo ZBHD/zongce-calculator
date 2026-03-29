@@ -214,12 +214,12 @@ onMounted(fetchData)
 .cmh-icon-btn {
   width: 36px; height: 36px;
   border-radius: 50%;
-  border: none;
-  background: var(--card-bg, #f5f5f5);
+  border: 1px solid var(--border, #e0e0e0);
+  background: var(--bg-hover, #f0f0f0);
   color: var(--text, #333);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.15s, border-color 0.15s;
 }
 .cmh-icon-btn:hover { background: var(--border, #e0e0e0); }
 .cmh-title {

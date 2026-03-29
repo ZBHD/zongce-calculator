@@ -7,11 +7,13 @@
 2. 校学工办一键下载 zip 目录结构含年级层，年级命名用换算逻辑（前两位+20）不准确
 3. 辅导员手机端首页无下载功能
 4. 辅导员手机端暗色模式下文字/背景不可见（CSS 变量 --bg-card、--text-1/2/3 未在 style.css 中定义暗色值）
+5. 辅导员手机端右上角日夜切换/退出登录按钮暗色模式下不可见（使用了未定义的 --card-bg 变量，fallback 为亮色）
 **解决**：
 1. 删除 SchoolAudit.vue 中三个单独下载按钮，一键下载按钮改为全宽深色醒目样式
 2. zip 结构改为 `xxx学院_综测材料包/2025级/班级名/`，年级直接取班级名前四位数字
 3. CounselorMobileHome.vue 新增三个下载按钮（综测排名/学习成绩/材料包），复用 useCounselorWorkflow 的下载函数，同时补充 semName 导出
 4. style.css 补充 --bg-card、--text-1、--text-2、--text-3 的亮色和暗色定义
+5. 图标按钮改用 var(--bg-hover) 和 var(--border) 替换 var(--card-bg, #f5f5f5)，暗色模式正常显示
 
 ---
 ## v0.0.13
