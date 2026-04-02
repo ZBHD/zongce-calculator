@@ -4,16 +4,16 @@ import vue from '@vitejs/plugin-vue'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [vue()],
-  base: '/project/zongce/',
+  base: '/zongce/',
   server: {
     proxy: {
-      '/project/zongce/api': {
+      '/zongce/api': {
         target: 'http://localhost:3000',
-        rewrite: (path) => path.replace('/project/zongce/api', '/api'),
+        rewrite: (path) => path.replace('/zongce/api', '/api'),
       },
-      '/project/zongce/uploads': {
+      '/zongce/uploads': {
         target: 'http://localhost:3000',
-        rewrite: (path) => path.replace('/project/zongce/uploads', '/uploads'),
+        rewrite: (path) => path.replace('/zongce/uploads', '/uploads'),
       },
     },
   },
