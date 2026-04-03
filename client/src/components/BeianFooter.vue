@@ -6,10 +6,11 @@
       rel="noopener noreferrer"
       class="beian-link"
     >
-      ICP 冀ICP备2026010167号-1
+      冀ICP备2026010167号-1
     </a>
+    <span class="beian-divider" aria-hidden="true"></span>
     <a
-      href="https://www.beian.gov.cn/"
+      href="https://beian.mps.gov.cn/#/query/webSearch"
       target="_blank"
       rel="noopener noreferrer"
       class="beian-link gongan-link"
@@ -19,7 +20,7 @@
         alt="公安备案图标"
         class="beian-shield"
       />
-      公安备案冀公网安备13040302001739号
+      冀公网安备13040302001739号
     </a>
   </footer>
 </template>
@@ -52,6 +53,14 @@
   transform: translateY(-1px);
 }
 
+.beian-divider {
+  width: 1px;
+  height: 12px;
+  background: currentColor;
+  border-radius: 999px;
+  opacity: 0.6;
+}
+
 .gongan-link {
   letter-spacing: 0.1px;
 }
@@ -75,6 +84,10 @@
     white-space: normal;
     justify-content: center;
     text-align: center;
+  }
+
+  .beian-divider {
+    display: none;
   }
 }
 </style>
