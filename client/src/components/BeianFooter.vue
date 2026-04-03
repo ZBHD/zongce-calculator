@@ -1,25 +1,27 @@
 <template>
-  <div class="beian-footer">
+  <footer class="beian-footer" aria-label="网站备案信息">
     <a
       href="https://beian.miit.gov.cn/"
       target="_blank"
       rel="noopener noreferrer"
       class="beian-link"
-    >粤ICP备XXXXXXXX号</a>
+    >
+      ICP 冀ICP备2026010167号-1
+    </a>
     <a
       href="https://www.beian.gov.cn/"
       target="_blank"
       rel="noopener noreferrer"
-      class="beian-link"
+      class="beian-link gongan-link"
     >
-      <svg class="beian-shield" viewBox="0 0 20 22" xmlns="http://www.w3.org/2000/svg">
-        <path d="M10 0L0 4v6c0 5.5 4.2 10.7 10 12 5.8-1.3 10-6.5 10-12V4L10 0z" fill="#1565C0"/>
-        <path d="M10 2L2 5.5V10c0 4.5 3.4 8.7 8 9.9 4.6-1.2 8-5.4 8-9.9V5.5L10 2z" fill="#1976D2"/>
-        <path d="M8.5 14.5l-3-3 1.1-1.1 1.9 1.9 4.4-4.4 1.1 1.1-5.5 5.5z" fill="#FFFFFF"/>
-      </svg>
-      公网安备XXXXXXXXXXXXXX号
+      <img
+        src="/beian-gongan.png"
+        alt="公安备案图标"
+        class="beian-shield"
+      />
+      公安备案冀公网安备13040302001739号
     </a>
-  </div>
+  </footer>
 </template>
 
 <style scoped>
@@ -28,32 +30,51 @@
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 6px 20px;
-  padding: 12px 16px 16px;
-  font-size: 11px;
-  color: var(--text-faint, #BEBEBB);
+  gap: 8px 22px;
+  padding: 14px 16px 18px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-faint, #bdb8b2);
 }
+
 .beian-link {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   color: inherit;
   text-decoration: none;
   white-space: nowrap;
+  transition: color 0.18s ease, transform 0.18s ease;
 }
+
 .beian-link:hover {
-  color: var(--text-muted, #999);
+  color: var(--text-muted, #978b80);
+  transform: translateY(-1px);
 }
+
+.gongan-link {
+  letter-spacing: 0.1px;
+}
+
 .beian-shield {
-  width: 14px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
-  vertical-align: middle;
+  object-fit: contain;
 }
-@media (max-width: 480px) {
+
+@media (max-width: 520px) {
   .beian-footer {
     flex-direction: column;
     gap: 6px;
+    padding-bottom: 16px;
+    font-size: 11px;
+  }
+
+  .beian-link {
+    white-space: normal;
+    justify-content: center;
+    text-align: center;
   }
 }
 </style>
