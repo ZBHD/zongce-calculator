@@ -84,9 +84,27 @@ const adminBanners = ref([])
 const closedAnnouncements = ref(new Set())
 function closeAnn(id) { closedAnnouncements.value = new Set([...closedAnnouncements.value, id]) }
 
+function buildAnnouncementParams() {
+  const params = new URLSearchParams()
+  if (user.value.role) params.set('role', user.value.role)
+  if (user.value.class_name) params.set('class', user.value.class_name)
+  return params
+}
+
+function formatAnnouncementTargetRole(targetRole) {
+  return {
+    student: '学生',
+    class_committee: '班委',
+    counselor: '辅导员',
+    college_admin: '院学工办',
+    school_admin: '校学工办',
+  }[targetRole] || targetRole
+}
+
 // ── 管理端公告管理 ──
 const annDialogVisible = ref(false)
-const annForm = ref({ title: '', content: '', priority: 'normal', starts_at: '', expires_at: '', target_role: 'all', target_class: '' })
+const emptyAnnouncementForm = () => ({ title: '', content: '', priority: 'normal', starts_at: '', expires_at: '', target_role: 'all', target_class: '' })
+const annForm = ref(emptyAnnouncementForm())
 const annSaving = ref(false)
 const classList = ref([])
 
@@ -96,11 +114,16 @@ async function fetchAnnouncements() {
     const { data } = await axios.get(`${API}/announcements/all`, { headers: { Authorization: `Bearer ${token}` } })
     if (data.success) {
       announcements.value = data.data
-      // 管理员横幅只显示当前有效公告
       const now = Date.now()
       adminBanners.value = data.data.filter(a => {
         if (a.expires_at && new Date(a.expires_at).getTime() < now) return false
         if (a.starts_at && new Date(a.starts_at).getTime() > now) return false
+        if (a.target_role && a.target_role !== 'all') {
+          const matchesAdminRole = a.target_role === role.value
+          const matchesLegacyAdmin = a.target_role === 'admin' && isAdmin.value
+          if (!matchesAdminRole && !matchesLegacyAdmin) return false
+        }
+        if (a.target_class && a.target_class !== user.value.class_name) return false
         return true
       })
     }
@@ -115,22 +138,28 @@ async function fetchClassList() {
   } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
 
+function closeAnnouncementDialog() {
+  annDialogVisible.value = false
+  annForm.value = emptyAnnouncementForm()
+}
+
 async function createAnnouncement() {
-  if (!annForm.value.title || !annForm.value.content) return
+  const title = annForm.value.title.trim()
+  const content = annForm.value.content.trim()
+  if (!title || !content) return
   annSaving.value = true
   try {
     const token = localStorage.getItem('token')
     await axios.post(`${API}/announcements`, {
-      title: annForm.value.title,
-      content: annForm.value.content,
+      title,
+      content,
       priority: annForm.value.priority,
       starts_at: annForm.value.starts_at || null,
       expires_at: annForm.value.expires_at || null,
       target_role: annForm.value.target_role || 'all',
       target_class: annForm.value.target_class || null
     }, { headers: { Authorization: `Bearer ${token}` } })
-    annForm.value = { title: '', content: '', priority: 'normal', starts_at: '', expires_at: '', target_role: 'all', target_class: '' }
-    annDialogVisible.value = false
+    closeAnnouncementDialog()
     await fetchAnnouncements()
   } catch (e) {
     const { ElMessage } = await import('element-plus')
@@ -170,12 +199,8 @@ onMounted(async () => {
   await fetchStudentScore()
   if (!isAdmin.value) {
     try {
-      const role = user.value.role || ''
-      const cls = user.value.class_name || ''
-      const params = new URLSearchParams()
-      if (role) params.set('role', role)
-      if (cls) params.set('class', cls)
-      const { data: annData } = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:3000/api'}/announcements?${params}`)
+      const params = buildAnnouncementParams()
+      const { data: annData } = await axios.get(`${API}/announcements?${params.toString()}`)
       if (annData.success) {
         announcements.value = annData.data
       }
@@ -185,7 +210,16 @@ onMounted(async () => {
 
 watch(activeMenu, (val) => {
   if (['welcome', 'committee-welcome'].includes(val)) fetchStudentScore()
-  if (['school-home', 'admin-home'].includes(val)) { fetchAdminStats(); fetchLoginLogs(); fetchAnnouncements(); fetchClassList() }
+  if (['school-home', 'college-home', 'counselor-home', 'committee-home'].includes(val)) {
+    fetchAdminStats()
+    fetchLoginLogs()
+    fetchAnnouncements()
+    fetchClassList()
+  }
+  if (['school-announcements', 'college-announcements', 'counselor-announcements'].includes(val)) {
+    fetchAnnouncements()
+    fetchClassList()
+  }
 })
 
 const navItems = computed(() => {
@@ -519,7 +553,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
       <!-- 公告横幅 -->
       <TransitionGroup name="ann" tag="div">
         <div v-for="ann in (isAdmin ? adminBanners : announcements)" :key="ann.id"
-             v-show="!closedAnnouncements.value.has(ann.id)"
+             v-show="!closedAnnouncements.has(ann.id)"
              class="ann-banner"
              :class="ann.priority === 'urgent' ? 'ann-urgent' : 'ann-normal'">
           <span class="ann-icon">{{ ann.priority === 'urgent' ? '⚠' : '📢' }}</span>
@@ -733,7 +767,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
                     </div>
                     <div class="ah-ann-content">{{ ann.content }}</div>
                     <div class="ah-ann-meta">
-                      <span v-if="ann.target_role && ann.target_role !== 'all'">{{ { student:'学生', class_committee:'班委', admin:'管理员' }[ann.target_role] || ann.target_role }}</span>
+                      <span v-if="ann.target_role && ann.target_role !== 'all'">{{ formatAnnouncementTargetRole(ann.target_role) }}</span>
                       <span v-if="ann.target_class"> · {{ ann.target_class }}</span>
                       <span v-if="ann.expires_at"> · 至 {{ ann.expires_at.slice(0,10) }}</span>
                       <span v-else> · 长期</span>
@@ -748,11 +782,11 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
         </template>
 
         <!-- 发布公告弹窗 -->
-        <div v-if="annDialogVisible" class="ann-overlay" @click.self="annDialogVisible = false">
+        <div v-if="annDialogVisible" class="ann-overlay" @click.self="closeAnnouncementDialog()">
           <div class="ann-modal">
             <div class="ann-modal-head">
               <span class="ann-modal-title">发布公告</span>
-              <button class="ann-modal-close" @click="annDialogVisible = false">✕</button>
+              <button class="ann-modal-close" @click="closeAnnouncementDialog()">✕</button>
             </div>
             <div class="ann-modal-body">
               <div class="ann-field">
@@ -777,7 +811,9 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
                     <option value="all">全部用户</option>
                     <option value="student">仅学生</option>
                     <option value="class_committee">仅班委</option>
-                    <option value="admin">仅管理员</option>
+                    <option value="counselor">仅辅导员</option>
+                    <option value="college_admin">仅院学工办</option>
+                    <option value="school_admin">仅校学工办</option>
                   </select>
                 </div>
               </div>
@@ -800,8 +836,8 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
               </div>
             </div>
             <div class="ann-modal-foot">
-              <button class="ann-foot-cancel" @click="annDialogVisible = false">取消</button>
-              <button class="ann-foot-save" @click="createAnnouncement" :disabled="annSaving || !annForm.title || !annForm.content">
+              <button class="ann-foot-cancel" @click="closeAnnouncementDialog()">取消</button>
+              <button class="ann-foot-save" @click="createAnnouncement" :disabled="annSaving || !annForm.title.trim() || !annForm.content.trim()">
                 {{ annSaving ? '发布中…' : '发布公告' }}
               </button>
             </div>

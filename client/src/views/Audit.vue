@@ -253,8 +253,29 @@ async function exportRanking(type) {
 
 // 公告管理
 const annVisible = ref(false)
-const annForm = ref({ title: '', content: '', priority: 'normal', expires_at: '' })
+const emptyAnnouncementForm = () => ({ title: '', content: '', priority: 'normal', starts_at: '', expires_at: '', target_role: 'all', target_class: '' })
+const annForm = ref(emptyAnnouncementForm())
 const annPosting = ref(false)
+
+function formatAnnouncementTargetRole(targetRole) {
+  return {
+    student: '学生',
+    class_committee: '班委',
+    counselor: '辅导员',
+    college_admin: '院学工办',
+    school_admin: '校学工办',
+  }[targetRole] || targetRole
+}
+
+function openAnnouncementDialog() {
+  annForm.value = emptyAnnouncementForm()
+  annVisible.value = true
+}
+
+function closeAnnouncementDialog() {
+  annVisible.value = false
+  annForm.value = emptyAnnouncementForm()
+}
 
 async function postAnnouncement() {
   if (!annForm.value.title.trim() || !annForm.value.content.trim()) {
@@ -266,11 +287,13 @@ async function postAnnouncement() {
       title: annForm.value.title.trim(),
       content: annForm.value.content.trim(),
       priority: annForm.value.priority,
+      starts_at: annForm.value.starts_at || null,
       expires_at: annForm.value.expires_at || null,
+      target_role: annForm.value.target_role || 'all',
+      target_class: annForm.value.target_class || null,
     })
     ElMessage.success('公告已发布')
-    annVisible.value = false
-    annForm.value = { title: '', content: '', priority: 'normal', expires_at: '' }
+    closeAnnouncementDialog()
   } catch (e) {
     ElMessage.error('发布失败：' + (e.response?.data?.message || e.message))
   } finally {
@@ -288,6 +311,9 @@ async function postAnnouncement() {
         <div class="audit-sub">待审核 {{ pendingList.length }} 条 · 已审批 {{ reviewedList.length }} 条</div>
       </div>
       <div class="head-actions">
+        <button class="hact-btn hact-announce" @click="openAnnouncementDialog()">
+          发布公告
+        </button>
         <select v-if="!isCommittee" v-model="rankingClass" class="class-select">
           <option value="">全部班级</option>
           <option v-for="c in classList" :key="c" :value="c">{{ c }}</option>
@@ -327,7 +353,7 @@ async function postAnnouncement() {
           <label class="batch-check-label">
             <input type="checkbox"
               :checked="pendingList.length > 0 && selectedIds.size === pendingList.length"
-              :indeterminate="selectedIds.size > 0 && selectedIds.size < pendingList.length"
+              :indeterminate.prop="selectedIds.size > 0 && selectedIds.size < pendingList.length"
               @change="e => toggleSelectAll(e.target.checked)"
               class="row-checkbox"
             />
@@ -392,6 +418,73 @@ async function postAnnouncement() {
         </div>
       </div>
     </template>
+
+    <!-- 发布公告弹窗 -->
+    <div v-if="annVisible" class="ann-overlay" @click.self="closeAnnouncementDialog()">
+      <div class="ann-modal">
+        <div class="ann-modal-head">
+          <div>
+            <div class="ann-modal-kicker">NOTICE BROADCAST</div>
+            <span class="ann-modal-title">发布公告</span>
+          </div>
+          <button class="ann-modal-close" @click="closeAnnouncementDialog()">✕</button>
+        </div>
+        <div class="ann-modal-body">
+          <div class="ann-field">
+            <label class="ann-field-label">标题 <span class="ann-req">*</span></label>
+            <input class="ann-input" v-model="annForm.title" placeholder="公告标题" />
+          </div>
+          <div class="ann-field">
+            <label class="ann-field-label">内容 <span class="ann-req">*</span></label>
+            <textarea class="ann-textarea" v-model="annForm.content" placeholder="公告内容…" rows="4"></textarea>
+          </div>
+          <div class="ann-field-row">
+            <div class="ann-field">
+              <label class="ann-field-label">优先级</label>
+              <select class="ann-select" v-model="annForm.priority">
+                <option value="normal">普通</option>
+                <option value="urgent">紧急</option>
+              </select>
+            </div>
+            <div class="ann-field">
+              <label class="ann-field-label">推送角色</label>
+              <select class="ann-select" v-model="annForm.target_role">
+                <option value="all">全部用户</option>
+                <option value="student">仅学生</option>
+                <option value="class_committee">仅班委</option>
+                <option value="counselor">仅辅导员</option>
+                <option value="college_admin">仅院学工办</option>
+                <option value="school_admin">仅校学工办</option>
+              </select>
+              <div class="ann-inline-hint">当前目标：{{ annForm.target_role === 'all' ? '全部用户' : formatAnnouncementTargetRole(annForm.target_role) }}</div>
+            </div>
+          </div>
+          <div class="ann-field">
+            <label class="ann-field-label">推送班级（选填）</label>
+            <select class="ann-select" v-model="annForm.target_class">
+              <option value="">全部班级</option>
+              <option v-for="cls in classList" :key="cls" :value="cls">{{ cls }}</option>
+            </select>
+          </div>
+          <div class="ann-field-row">
+            <div class="ann-field">
+              <label class="ann-field-label">生效时间（选填）</label>
+              <input class="ann-input" type="datetime-local" v-model="annForm.starts_at" />
+            </div>
+            <div class="ann-field">
+              <label class="ann-field-label">失效时间（选填）</label>
+              <input class="ann-input" type="datetime-local" v-model="annForm.expires_at" />
+            </div>
+          </div>
+        </div>
+        <div class="ann-modal-foot">
+          <button class="ann-foot-cancel" @click="closeAnnouncementDialog()">取消</button>
+          <button class="ann-foot-save" @click="postAnnouncement" :disabled="annPosting || !annForm.title.trim() || !annForm.content.trim()">
+            {{ annPosting ? '发布中…' : '发布公告' }}
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- 详情侧栏 -->
     <div v-if="detailVisible" class="detail-mask" @click.self="detailVisible = false">
@@ -723,20 +816,67 @@ async function postAnnouncement() {
   letter-spacing: 1px; font-family: inherit; transition: background 0.15s;
 }
 .ann-post-btn:hover { background: #d97706; }
-.ann-field-label { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; letter-spacing: 0.5px; }
-.ann-input {
-  width: 100%; border: 1px solid var(--border); background: var(--bg);
-  color: var(--text); font-family: inherit; font-size: 13px;
-  padding: 7px 10px; outline: none; transition: border-color 0.15s;
+.ann-overlay {
+  position: fixed; inset: 0; background: rgba(17, 24, 39, 0.42);
+  backdrop-filter: blur(8px); z-index: 900;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
 }
-.ann-input:focus { border-color: #F59E0B; }
-.ann-submit-btn {
-  background: #F59E0B; color: #fff; border: none;
-  font-size: 13px; padding: 9px 0; cursor: pointer;
-  font-family: inherit; letter-spacing: 1px; transition: background 0.15s;
+.ann-modal {
+  width: min(640px, 100%); background: linear-gradient(180deg, rgba(255,255,255,0.98), rgba(250,248,242,0.98));
+  border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 20px; box-shadow: 0 24px 80px rgba(15, 23, 42, 0.18);
+  overflow: hidden; animation: pageFadeUp 0.32s cubic-bezier(0.22,1,0.36,1) both;
 }
-.ann-submit-btn:hover:not(:disabled) { background: #d97706; }
-.ann-submit-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.ann-modal-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  padding: 22px 24px 16px; border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), rgba(200, 57, 43, 0.05));
+}
+.ann-modal-kicker {
+  font-size: 10px; letter-spacing: 3px; color: var(--text-faint); margin-bottom: 6px;
+}
+.ann-modal-title {
+  font-family: 'Noto Serif SC', serif; font-size: 24px; font-weight: 700; color: var(--text);
+}
+.ann-modal-close {
+  width: 34px; height: 34px; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 999px;
+  background: rgba(255,255,255,0.72); color: var(--text-muted); cursor: pointer; transition: all 0.15s ease;
+}
+.ann-modal-close:hover { color: var(--text); border-color: rgba(245, 158, 11, 0.35); transform: rotate(90deg); }
+.ann-modal-body {
+  display: flex; flex-direction: column; gap: 16px; padding: 22px 24px 18px;
+}
+.ann-field { display: flex; flex-direction: column; gap: 8px; }
+.ann-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.ann-field-label { font-size: 12px; color: var(--text-muted); margin-bottom: 0; letter-spacing: 0.5px; }
+.ann-req { color: #C8392B; }
+.ann-input,
+.ann-select,
+.ann-textarea {
+  width: 100%; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: rgba(255,255,255,0.88);
+  color: var(--text); font-family: inherit; font-size: 13px; padding: 11px 12px; outline: none; transition: all 0.15s ease;
+}
+.ann-textarea { resize: vertical; min-height: 112px; }
+.ann-input:focus,
+.ann-select:focus,
+.ann-textarea:focus { border-color: rgba(245, 158, 11, 0.72); box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.12); }
+.ann-inline-hint { font-size: 11px; color: var(--text-faint); }
+.ann-modal-foot {
+  display: flex; justify-content: flex-end; gap: 10px; padding: 16px 24px 22px;
+}
+.ann-foot-cancel,
+.ann-foot-save {
+  min-width: 112px; height: 42px; border-radius: 999px; border: none; font-size: 13px; font-family: inherit; cursor: pointer; transition: all 0.15s ease;
+}
+.ann-foot-cancel {
+  background: rgba(226, 232, 240, 0.72); color: var(--text-muted);
+}
+.ann-foot-cancel:hover { background: rgba(203, 213, 225, 0.9); color: var(--text); }
+.ann-foot-save {
+  background: linear-gradient(135deg, #F59E0B, #C8392B); color: #fff; box-shadow: 0 12px 28px rgba(200, 57, 43, 0.22);
+}
+.ann-foot-save:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 16px 34px rgba(200, 57, 43, 0.28); }
+.ann-foot-save:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
 
 @keyframes pageFadeUp {
   from { opacity: 0; transform: translateY(14px); }

@@ -69,9 +69,20 @@ function nextMonth() {
 // 公告
 const announcements = ref([])
 const annDialogVisible = ref(false)
-const annForm = ref({ title: '', content: '', priority: 'normal', starts_at: '', expires_at: '', target_role: 'all', target_class: '' })
+const emptyAnnouncementForm = () => ({ title: '', content: '', priority: 'normal', starts_at: '', expires_at: '', target_role: 'all', target_class: '' })
+const annForm = ref(emptyAnnouncementForm())
 const annSaving = ref(false)
 const classList = ref([])
+
+function formatAnnouncementTargetRole(targetRole) {
+  return {
+    student: '学生',
+    class_committee: '班委',
+    counselor: '辅导员',
+    college_admin: '院学工办',
+    school_admin: '校学工办',
+  }[targetRole] || targetRole
+}
 
 async function fetchAnnouncements() {
   try {
@@ -85,21 +96,27 @@ async function fetchClassList() {
     classList.value = data.data || data || []
   } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
+function closeAnnouncementDialog() {
+  annDialogVisible.value = false
+  annForm.value = emptyAnnouncementForm()
+}
+
 async function createAnnouncement() {
-  if (!annForm.value.title || !annForm.value.content) return
+  const title = annForm.value.title.trim()
+  const content = annForm.value.content.trim()
+  if (!title || !content) return
   annSaving.value = true
   try {
     await axios.post(`${API}/announcements`, {
-      title: annForm.value.title,
-      content: annForm.value.content,
+      title,
+      content,
       priority: annForm.value.priority,
       starts_at: annForm.value.starts_at || null,
       expires_at: annForm.value.expires_at || null,
       target_role: annForm.value.target_role || 'all',
       target_class: annForm.value.target_class || null
     }, { headers: { Authorization: `Bearer ${token()}` } })
-    annForm.value = { title: '', content: '', priority: 'normal', starts_at: '', expires_at: '', target_role: 'all', target_class: '' }
-    annDialogVisible.value = false
+    closeAnnouncementDialog()
     await fetchAnnouncements()
   } catch (e) {
     const { ElMessage } = await import('element-plus')
@@ -291,7 +308,7 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
                 </div>
                 <div class="ah-ann-content">{{ ann.content }}</div>
                 <div class="ah-ann-meta">
-                  <span v-if="ann.target_role && ann.target_role !== 'all'">{{ { student:'学生', class_committee:'班委', admin:'管理员' }[ann.target_role] || ann.target_role }}</span>
+                  <span v-if="ann.target_role && ann.target_role !== 'all'">{{ formatAnnouncementTargetRole(ann.target_role) }}</span>
                   <span v-if="ann.target_class"> · {{ ann.target_class }}</span>
                   <span v-if="ann.expires_at"> · 至 {{ ann.expires_at.slice(0,10) }}</span>
                   <span v-else> · 长期</span>
@@ -306,11 +323,11 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
     </template>
 
     <!-- 发布公告弹窗 -->
-    <div v-if="annDialogVisible" class="ann-overlay" @click.self="annDialogVisible = false">
+    <div v-if="annDialogVisible" class="ann-overlay" @click.self="closeAnnouncementDialog()">
       <div class="ann-modal">
         <div class="ann-modal-head">
           <span class="ann-modal-title">发布公告</span>
-          <button class="ann-modal-close" @click="annDialogVisible = false">✕</button>
+          <button class="ann-modal-close" @click="closeAnnouncementDialog()">✕</button>
         </div>
         <div class="ann-modal-body">
           <div class="ann-field">
@@ -335,7 +352,9 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
                 <option value="all">全部用户</option>
                 <option value="student">仅学生</option>
                 <option value="class_committee">仅班委</option>
-                <option value="admin">仅管理员</option>
+                <option value="counselor">仅辅导员</option>
+                <option value="college_admin">仅院学工办</option>
+                <option value="school_admin">仅校学工办</option>
               </select>
             </div>
           </div>
@@ -358,8 +377,8 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
           </div>
         </div>
         <div class="ann-modal-foot">
-          <button class="ann-foot-cancel" @click="annDialogVisible = false">取消</button>
-          <button class="ann-foot-save" @click="createAnnouncement" :disabled="annSaving || !annForm.title || !annForm.content">
+          <button class="ann-foot-cancel" @click="closeAnnouncementDialog()">取消</button>
+          <button class="ann-foot-save" @click="createAnnouncement" :disabled="annSaving || !annForm.title.trim() || !annForm.content.trim()">
             {{ annSaving ? '发布中…' : '发布公告' }}
           </button>
         </div>

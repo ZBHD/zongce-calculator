@@ -34,12 +34,16 @@ initTable();
 // GET /api/announcements — 公开，返回有效公告（按调用者角色/班级过滤）
 async function list(req, res) {
   try {
-    // 支持 ?role=xxx&class=xxx 过滤（学生端调用时传入）
     const { role, class: cls } = req.query;
+    const adminRoles = ['school_admin', 'college_admin', 'counselor', 'class_committee'];
     let where = 'WHERE (expires_at IS NULL OR expires_at > NOW()) AND (starts_at IS NULL OR starts_at <= NOW())';
     const params = [];
     if (role) {
-      where += ' AND (target_role IS NULL OR target_role = \'all\' OR target_role = ?)';
+      if (adminRoles.includes(role)) {
+        where += ' AND (target_role IS NULL OR target_role = \'all\' OR target_role = ? OR target_role = \'admin\')';
+      } else {
+        where += ' AND (target_role IS NULL OR target_role = \'all\' OR target_role = ?)';
+      }
       params.push(role);
     }
     if (cls) {

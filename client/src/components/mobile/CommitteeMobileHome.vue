@@ -68,7 +68,7 @@ async function fetchData() {
       axios.get(`${API}/applications?semester_id=${semId.value}`, {
         headers: { Authorization: `Bearer ${token()}` }
       }),
-      axios.get(`${API}/announcements`, {
+      axios.get(`${API}/announcements?role=${encodeURIComponent(user.role || '')}&class=${encodeURIComponent(user.class_name || '')}`, {
         headers: { Authorization: `Bearer ${token()}` }
       }).catch(() => ({ data: { data: [] } }))
     ])

@@ -52,7 +52,10 @@ async function loadScore() {
 
 async function loadAnnouncements() {
   try {
-    const { data } = await axios.get(`${API}/announcements`, {
+    const params = new URLSearchParams()
+    if (user.role) params.set('role', user.role)
+    if (user.class_name) params.set('class', user.class_name)
+    const { data } = await axios.get(`${API}/announcements?${params.toString()}`, {
       headers: { Authorization: `Bearer ${token()}` }
     })
     if (data.success) announcements.value = (data.data || []).slice(0, 3)

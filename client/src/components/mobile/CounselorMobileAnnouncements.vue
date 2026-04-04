@@ -8,7 +8,26 @@ const token = () => localStorage.getItem('token')
 const list = ref([])
 const showForm = ref(false)
 const saving = ref(false)
-const form = ref({ title: '', content: '', priority: 'normal', expires_at: '' })
+const classList = ref([])
+const form = ref({
+  title: '',
+  content: '',
+  priority: 'normal',
+  starts_at: '',
+  expires_at: '',
+  target_role: 'all',
+  target_class: '',
+})
+
+function formatAnnouncementTargetRole(targetRole) {
+  return {
+    student: '学生',
+    class_committee: '班委',
+    counselor: '辅导员',
+    college_admin: '院学工办',
+    school_admin: '校学工办',
+  }[targetRole] || targetRole
+}
 
 async function fetchData() {
   const { data } = await axios.get(`${API}/announcements/all`, {
@@ -17,15 +36,38 @@ async function fetchData() {
   list.value = data.data || []
 }
 
+async function fetchClassList() {
+  const { data } = await axios.get(`${API}/users/classes`, {
+    headers: { Authorization: `Bearer ${token()}` },
+  })
+  classList.value = data.data || data || []
+}
+
 async function save() {
   if (!form.value.title || !form.value.content) return
   saving.value = true
   try {
-    await axios.post(`${API}/announcements`, form.value, {
+    await axios.post(`${API}/announcements`, {
+      title: form.value.title,
+      content: form.value.content,
+      priority: form.value.priority,
+      starts_at: form.value.starts_at || null,
+      expires_at: form.value.expires_at || null,
+      target_role: form.value.target_role || 'all',
+      target_class: form.value.target_class || null,
+    }, {
       headers: { Authorization: `Bearer ${token()}` },
     })
     showForm.value = false
-    form.value = { title: '', content: '', priority: 'normal', expires_at: '' }
+    form.value = {
+      title: '',
+      content: '',
+      priority: 'normal',
+      starts_at: '',
+      expires_at: '',
+      target_role: 'all',
+      target_class: '',
+    }
     await fetchData()
   } catch (e) {
     alert(e.response?.data?.message || '发布失败')
@@ -42,7 +84,10 @@ async function remove(id) {
   await fetchData()
 }
 
-onMounted(fetchData)
+onMounted(async () => {
+  await fetchData()
+  await fetchClassList()
+})
 </script>
 
 <template>
@@ -56,15 +101,29 @@ onMounted(fetchData)
       </button>
     </div>
 
-    <!-- 发布表单 -->
     <div class="cma-form" v-if="showForm">
       <input class="cma-input" v-model="form.title" placeholder="标题（必填）" />
       <textarea class="cma-textarea" v-model="form.content" placeholder="内容（必填）" rows="4" />
-      <div class="cma-form-row">
+      <div class="cma-form-row cma-form-row-grid">
         <select class="cma-select" v-model="form.priority">
           <option value="normal">普通</option>
           <option value="urgent">紧急</option>
         </select>
+        <select class="cma-select" v-model="form.target_role">
+          <option value="all">全部用户</option>
+          <option value="student">仅学生</option>
+          <option value="class_committee">仅班委</option>
+          <option value="counselor">仅辅导员</option>
+          <option value="college_admin">仅院学工办</option>
+          <option value="school_admin">仅校学工办</option>
+        </select>
+      </div>
+      <select class="cma-select" v-model="form.target_class">
+        <option value="">全部班级</option>
+        <option v-for="cls in classList" :key="cls" :value="cls">{{ cls }}</option>
+      </select>
+      <div class="cma-form-row cma-form-row-grid">
+        <input class="cma-input cma-date-input" v-model="form.starts_at" type="datetime-local" />
         <input class="cma-input cma-date-input" v-model="form.expires_at" type="datetime-local" />
       </div>
       <div class="cma-form-btns">
@@ -75,7 +134,6 @@ onMounted(fetchData)
       </div>
     </div>
 
-    <!-- 公告列表 -->
     <div class="cma-list" v-if="list.length">
       <div v-for="ann in list" :key="ann.id" class="cma-item">
         <div class="cma-item-top">
@@ -83,6 +141,13 @@ onMounted(fetchData)
             {{ ann.priority === 'urgent' ? '紧急' : '普通' }}
           </span>
           <span class="cma-ann-title">{{ ann.title }}</span>
+        </div>
+        <div class="cma-item-meta-row">
+          <span class="cma-meta">
+            <template v-if="ann.target_role && ann.target_role !== 'all'">{{ formatAnnouncementTargetRole(ann.target_role) }}</template>
+            <template v-if="ann.target_class"> · {{ ann.target_class }}</template>
+            <template v-if="ann.expires_at"> · 至 {{ ann.expires_at.slice(0,10) }}</template>
+          </span>
         </div>
         <div class="cma-item-meta">
           <span class="cma-date">{{ ann.created_at ? new Date(ann.created_at).toLocaleDateString() : '' }}</span>
@@ -161,12 +226,12 @@ onMounted(fetchData)
   display: flex;
   gap: 8px;
 }
+.cma-form-row-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .cma-date-input {
   flex: 1;
-}
-.cma-select {
-  flex: 0 0 80px;
-  width: auto;
 }
 .cma-form-btns {
   display: flex;
@@ -207,6 +272,9 @@ onMounted(fetchData)
   gap: 10px;
   margin-bottom: 8px;
 }
+.cma-item-meta-row {
+  margin-bottom: 8px;
+}
 .cma-badge {
   font-size: 11px;
   padding: 2px 8px;
@@ -220,36 +288,42 @@ onMounted(fetchData)
 }
 .badge-normal {
   background: var(--border, #e5e5e5);
-  color: var(--text-3, #999);
+  color: var(--text-3, #777);
 }
 .cma-ann-title {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
   color: var(--text-1, #111);
-  line-height: 1.4;
+}
+.cma-meta {
+  font-size: 12px;
+  color: var(--text-3, #777);
 }
 .cma-item-meta {
   display: flex;
-  align-items: center;
   justify-content: space-between;
+  align-items: center;
 }
 .cma-date {
   font-size: 12px;
-  color: var(--text-3, #999);
+  color: var(--text-3, #777);
 }
 .cma-del-btn {
-  padding: 4px 12px;
-  background: rgba(200, 57, 43, 0.08);
   border: none;
-  border-radius: 6px;
-  cursor: pointer;
+  background: rgba(200, 57, 43, 0.12);
   color: #C8392B;
+  padding: 6px 10px;
+  border-radius: 8px;
   font-size: 13px;
 }
 .cma-empty {
   text-align: center;
-  padding: 40px 0;
-  color: var(--text-faint, #bbb);
-  font-size: 14px;
+  color: var(--text-3, #777);
+  padding: 28px 0;
+}
+@media (max-width: 520px) {
+  .cma-form-row-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
