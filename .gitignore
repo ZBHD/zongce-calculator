@@ -35,3 +35,27 @@ server/uploads/
 *.njsproj
 *.sln
 *.sw?
+
+.claude/ 
+# Claude 生成的文件
+
+documents/
+
+logs/
+
+task_plan.md
+progress.md
+
+_check_header.js                                                                                                       
+_check_logs.js                                                                                                                         
+_check_metrics.js 
+_deploy_scp.js        
+_fix_cors.js     
+_fix_cors2.js                                                                                                                          
+_test_login.js
+_upload_fix.js
+railway.json
+package.json
+deploy.sh
+CLAUDE.md
+package-lock.json
