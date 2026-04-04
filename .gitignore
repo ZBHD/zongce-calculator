@@ -1,40 +1,32 @@
-# 依赖
+# Node.js 依赖和构建目录
 node_modules/
-
-# 环境变量（含敏感信息，不提交）
-client/.env
-server/.env
-
-# 构建产物
 dist/
-client/dist/
 
-# 临时文件
-~$*
-*.tmp
-
-# 上传文件（本地附件）
-server/uploads/
-
-# Windows 临时文件
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-/*.js                                                                                                                                  
-/README.md                                                                                                                            
-                                                                                                                      ◐                  
-# 忽略项目目录        
-.claude/
-documents/                                                                                                                             
-logs/
-      
-# 其他忽略，无需变化                                                                                  
-node_modules/                                                                                                                          
-dist/
+# 环境变量配置 (实际密钥应通过其他安全方式管理)
 .env
+
+# IDE 和系统文件
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 本地缓存和扩展目录
+.claude/
+
+# 日志和临时文件
+logs/
+server/full_dump.sql
+server/reset_users.sql
+server/test_upload.txt
+
+# 个人文档或测试文件夹，不纳入版本控制
+documents/
+
+# 项目根目录零散脚本和工具，忽略所有 JS，允许 README.md
+/*.js
+!/README.md
+
+# 其他可能生成的系统文件
+*.log
+*.tmp
+*.bak
