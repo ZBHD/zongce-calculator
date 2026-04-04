@@ -96,11 +96,17 @@ async function create(req, res) {
       return res.status(400).json({ success: false, message: `该项目已提交（${s}），如需修改请先撤回原申请` });
     }
     // 校验 score_claimed 范围
-    const [[metric]] = await pool.query('SELECT max_score FROM metrics WHERE id=?', [metric_id]);
+    const [[metric]] = await pool.query('SELECT max_score, is_deduction FROM metrics WHERE id=?', [metric_id]);
     if (!metric) return res.status(400).json({ success: false, message: '指标不存在' });
     const scoreNum = parseFloat(score_claimed);
-    if (isNaN(scoreNum) || scoreNum < 0 || scoreNum > metric.max_score) {
-      return res.status(400).json({ success: false, message: `申报分值必须在 0~${metric.max_score} 之间` });
+    if (isNaN(scoreNum)) {
+      return res.status(400).json({ success: false, message: '申报分值无效' });
+    }
+    if (metric.max_score !== null) {
+      const minScore = metric.is_deduction ? -metric.max_score : 0;
+      if (scoreNum < minScore || scoreNum > metric.max_score) {
+        return res.status(400).json({ success: false, message: `申报分值必须在 ${minScore}~${metric.max_score} 之间` });
+      }
     }
     const [result] = await pool.query(
       'INSERT INTO applications (user_id, semester_id, metric_id, score_claimed, remark, attachment_urls, extra_data) VALUES (?,?,?,?,?,?,?)',
