@@ -1,3 +1,24 @@
+## v0.0.15
+## 2026-04-04 22:15:00
+
+**文件**：`server/src/controllers/announcementsController.js`、`client/src/utils/announcementScope.js`、`client/src/views/Home.vue`、`client/src/views/Audit.vue`、`client/src/components/AnnouncementsManage.vue`、`client/src/components/CounselorHome.vue`、`client/src/components/mobile/MobileHome.vue`、`client/src/components/mobile/CommitteeMobileHome.vue`、`client/src/components/mobile/CounselorMobileHome.vue`、`client/src/components/mobile/CounselorMobileAnnouncements.vue`
+
+**问题**：
+1. 公告横幅和管理页面不显示发布者信息
+2. 不同角色发布公告时可选择无权限的班级/学院，导致后端返回 403 错误
+3. 辅导员首页（桌面端）发布公告后不显示公告列表
+4. 手机端全角色无公告显示（学生、班委、辅导员均无）
+
+**解决**：
+1. 后端 announcementsController.js 新增 ALLOWED_TARGET_ROLES 权限映射，create() 函数验证 target_role 和 target_class 权限，list() 函数根据用户角色/班级/学院过滤可见公告
+2. 前端新建 `client/src/utils/announcementScope.js` 共享工具，导出 formatAnnouncementTargetRole()、getAnnouncementTargetOptions()、shouldLockAnnouncementClass() 三个函数，统一各组件的公告配置
+3. 所有公告显示处（横幅、列表、详情）补充 creator_name 字段显示
+4. Audit.vue 新增 collegeList 和 filteredClassList，校级管理员看学院列表，院级/辅导员看班级列表，防止误选导致 403
+5. CounselorHome.vue 新增 fetchAnnouncements() 函数，首页显示最近 4 条公告卡片
+6. 手机端 MobileHome.vue、CommitteeMobileHome.vue、CounselorMobileHome.vue 均新增公告列表和详情 sheet，支持点击展开查看完整内容
+7. 移除各组件中重复的 formatAnnouncementTargetRole 本地函数，统一使用共享工具
+
+---
 ## v0.0.14
 ## 2026-03-29 17:30:27
 

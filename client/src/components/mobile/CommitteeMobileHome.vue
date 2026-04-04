@@ -61,6 +61,11 @@ async function fetchData() {
     semName.value = semRes.data?.data?.name || `学期${semId.value}`
     if (!semId.value || !user.class_name) return
 
+    const params = new URLSearchParams()
+    if (user.role) params.set('role', user.role)
+    if (user.class_name) params.set('class', user.class_name)
+    if (user.college_id) params.set('college_id', user.college_id)
+    if (user.id) params.set('user_id', user.id)
     const [wfRes, appRes, annRes] = await Promise.all([
       axios.get(`${API}/workflow/status?semester_id=${semId.value}&class_name=${encodeURIComponent(user.class_name)}`, {
         headers: { Authorization: `Bearer ${token()}` }
@@ -68,7 +73,7 @@ async function fetchData() {
       axios.get(`${API}/applications?semester_id=${semId.value}`, {
         headers: { Authorization: `Bearer ${token()}` }
       }),
-      axios.get(`${API}/announcements?role=${encodeURIComponent(user.role || '')}&class=${encodeURIComponent(user.class_name || '')}`, {
+      axios.get(`${API}/announcements?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token()}` }
       }).catch(() => ({ data: { data: [] } }))
     ])
@@ -284,7 +289,7 @@ async function download(type) {
           <div class="cmh-ann-dot" :class="ann.priority === 'urgent' ? 'urgent' : ''"></div>
           <div class="cmh-ann-body">
             <div class="cmh-ann-title">{{ ann.title }}</div>
-            <div class="cmh-ann-time">{{ ann.created_at?.slice(0,10) }}</div>
+            <div class="cmh-ann-time">{{ ann.created_at?.slice(0,10) }}<span v-if="ann.creator_name"> · {{ ann.creator_name }}</span></div>
           </div>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
         </div>
@@ -298,6 +303,7 @@ async function download(type) {
           <div class="cmh-sheet-tag">公告</div>
           <div class="cmh-sheet-title">{{ annDetail.title }}</div>
           <div class="cmh-sheet-content">{{ annDetail.content }}</div>
+          <div v-if="annDetail.creator_name" class="cmh-sheet-meta">发布者：{{ annDetail.creator_name }}</div>
           <div class="cmh-sheet-time">{{ annDetail.created_at?.slice(0,16)?.replace('T',' ') }}</div>
           <button class="cmh-sheet-close" @click="annDetail = null">关闭</button>
         </div>

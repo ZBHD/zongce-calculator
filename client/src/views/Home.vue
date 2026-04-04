@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, provide, watch } from 'vue'
+import { formatAnnouncementTargetRole, getAnnouncementTargetOptions, shouldLockAnnouncementClass } from '../utils/announcementScope'
 import BeianFooter from '../components/BeianFooter.vue'
 import { useRouter, useRoute } from 'vue-router'
 import axios from 'axios'
@@ -88,18 +89,13 @@ function buildAnnouncementParams() {
   const params = new URLSearchParams()
   if (user.value.role) params.set('role', user.value.role)
   if (user.value.class_name) params.set('class', user.value.class_name)
+  if (user.value.college_id) params.set('college_id', user.value.college_id)
+  if (user.value.id) params.set('user_id', user.value.id)
   return params
 }
 
-function formatAnnouncementTargetRole(targetRole) {
-  return {
-    student: '学生',
-    class_committee: '班委',
-    counselor: '辅导员',
-    college_admin: '院学工办',
-    school_admin: '校学工办',
-  }[targetRole] || targetRole
-}
+const announcementTargetOptions = computed(() => getAnnouncementTargetOptions(role.value))
+const lockAnnouncementClass = computed(() => shouldLockAnnouncementClass(role.value))
 
 // ── 管理端公告管理 ──
 const annDialogVisible = ref(false)
@@ -108,24 +104,22 @@ const annForm = ref(emptyAnnouncementForm())
 const annSaving = ref(false)
 const classList = ref([])
 
+async function fetchVisibleAnnouncements() {
+  const params = buildAnnouncementParams()
+  const { data } = await axios.get(`${API}/announcements?${params.toString()}`)
+  return data.success ? (data.data || []) : []
+}
+
 async function fetchAnnouncements() {
   try {
     const token = localStorage.getItem('token')
-    const { data } = await axios.get(`${API}/announcements/all`, { headers: { Authorization: `Bearer ${token}` } })
+    const [{ data }, visibleAnnouncements] = await Promise.all([
+      axios.get(`${API}/announcements/all`, { headers: { Authorization: `Bearer ${token}` } }),
+      fetchVisibleAnnouncements(),
+    ])
     if (data.success) {
       announcements.value = data.data
-      const now = Date.now()
-      adminBanners.value = data.data.filter(a => {
-        if (a.expires_at && new Date(a.expires_at).getTime() < now) return false
-        if (a.starts_at && new Date(a.starts_at).getTime() > now) return false
-        if (a.target_role && a.target_role !== 'all') {
-          const matchesAdminRole = a.target_role === role.value
-          const matchesLegacyAdmin = a.target_role === 'admin' && isAdmin.value
-          if (!matchesAdminRole && !matchesLegacyAdmin) return false
-        }
-        if (a.target_class && a.target_class !== user.value.class_name) return false
-        return true
-      })
+      adminBanners.value = visibleAnnouncements
     }
   } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
@@ -197,19 +191,20 @@ async function fetchStudentScore() {
 
 onMounted(async () => {
   await fetchStudentScore()
-  if (!isAdmin.value) {
-    try {
-      const params = buildAnnouncementParams()
-      const { data: annData } = await axios.get(`${API}/announcements?${params.toString()}`)
-      if (annData.success) {
-        announcements.value = annData.data
-      }
-    } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
+  if (isAdmin.value) {
+    await fetchAnnouncements()
+    return
   }
+  try {
+    announcements.value = await fetchVisibleAnnouncements()
+  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 })
 
 watch(activeMenu, (val) => {
-  if (['welcome', 'committee-welcome'].includes(val)) fetchStudentScore()
+  if (['welcome', 'committee-welcome'].includes(val)) {
+    fetchStudentScore()
+    if (!isAdmin.value) fetchVisibleAnnouncements().then(data => { announcements.value = data }).catch(() => {})
+  }
   if (['school-home', 'college-home', 'counselor-home', 'committee-home'].includes(val)) {
     fetchAdminStats()
     fetchLoginLogs()
@@ -558,6 +553,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
              :class="ann.priority === 'urgent' ? 'ann-urgent' : 'ann-normal'">
           <span class="ann-icon">{{ ann.priority === 'urgent' ? '⚠' : '📢' }}</span>
           <span class="ann-title">{{ ann.title }}</span>
+          <span v-if="ann.creator_name" class="ann-creator">{{ ann.creator_name }}</span>
           <span class="ann-content">{{ ann.content }}</span>
           <button class="ann-close" @click="closeAnn(ann.id)">×</button>
         </div>
@@ -808,19 +804,14 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
                 <div class="ann-field">
                   <label>推送角色</label>
                   <select class="ann-select" v-model="annForm.target_role">
-                    <option value="all">全部用户</option>
-                    <option value="student">仅学生</option>
-                    <option value="class_committee">仅班委</option>
-                    <option value="counselor">仅辅导员</option>
-                    <option value="college_admin">仅院学工办</option>
-                    <option value="school_admin">仅校学工办</option>
+                    <option v-for="option in announcementTargetOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
                   </select>
                 </div>
               </div>
               <div class="ann-field">
                 <label>推送班级（选填）</label>
-                <select class="ann-select" v-model="annForm.target_class">
-                  <option value="">全部班级</option>
+                <select class="ann-select" v-model="annForm.target_class" :disabled="lockAnnouncementClass">
+                  <option value="">{{ lockAnnouncementClass ? '当前账号固定为本班' : '全部班级' }}</option>
                   <option v-for="cls in classList" :key="cls" :value="cls">{{ cls }}</option>
                 </select>
               </div>
@@ -1535,7 +1526,8 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 .ann-urgent { background: #FEF2F2; color: #B91C1C; border-bottom: 1px solid #FECACA; }
 .ann-icon { font-size: 15px; flex-shrink: 0; }
 .ann-title { font-weight: 600; flex-shrink: 0; }
-.ann-content { flex: 1; opacity: 0.9; }
+.ann-creator { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.ann-content { flex: 1; opacity: 0.9; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ann-close {
   background: none; border: none; cursor: pointer;
   font-size: 18px; line-height: 1; opacity: 0.5;

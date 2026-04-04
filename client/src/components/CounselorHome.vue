@@ -4,6 +4,7 @@ import axios from 'axios'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 const token = () => localStorage.getItem('token')
+const user = JSON.parse(localStorage.getItem('user') || '{}')
 
 async function axiosDownload(url, filename) {
   const r = await axios.get(url, {
@@ -30,6 +31,7 @@ const expandedReturn = ref(null)
 const returnReason = ref('')
 const actionMsg = ref('')
 const submittingClass = ref(null)
+const announcements = ref([])
 
 const stageLabel = {
   student_filling: '填报中',
@@ -45,6 +47,31 @@ const stageKey = {
   counselor_confirmed: 'confirmed',
   college_submitted: 'submitted',
   finalized: 'done',
+}
+
+function formatAnnouncementTargetRole(targetRole) {
+  return {
+    student: '学生',
+    class_committee: '班委',
+    counselor: '辅导员',
+    college_admin: '院学工办',
+    school_admin: '校学工办',
+  }[targetRole] || targetRole
+}
+
+async function fetchAnnouncements() {
+  try {
+    const params = new URLSearchParams()
+    if (user.role) params.set('role', user.role)
+    if (user.id) params.set('user_id', user.id)
+    if (user.college_id) params.set('college_id', user.college_id)
+    const { data } = await axios.get(`${API}/announcements?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token()}` },
+    })
+    announcements.value = (data.data || []).slice(0, 4)
+  } catch {
+    announcements.value = []
+  }
 }
 
 async function fetchData() {
@@ -169,7 +196,9 @@ async function downloadPackage() {
   actionMsg.value = `全部下载完成（${done}/${classes.value.length} 个班级）`
 }
 
-onMounted(fetchData)
+onMounted(async () => {
+  await Promise.all([fetchData(), fetchAnnouncements()])
+})
 </script>
 
 <template>
@@ -202,6 +231,39 @@ onMounted(fetchData)
     </div>
 
     <div class="ch-body">
+      <section v-if="announcements.length" class="ch-ann-section main-block">
+        <div class="ch-ann-head">
+          <div>
+            <div class="ch-ann-kicker">NOTICE BOARD</div>
+            <h2 class="ch-ann-title">公告</h2>
+          </div>
+          <span class="ch-ann-count">{{ announcements.length }} 条</span>
+        </div>
+        <div class="ch-ann-list">
+          <article
+            v-for="(ann, index) in announcements"
+            :key="ann.id"
+            class="ch-ann-card"
+            :class="ann.priority === 'urgent' ? 'urgent' : ''"
+            :style="{ animationDelay: (0.05 + index * 0.07) + 's' }"
+          >
+            <div class="ch-ann-top">
+              <span class="ch-ann-badge" :class="ann.priority === 'urgent' ? 'badge-urgent' : 'badge-normal'">
+                {{ ann.priority === 'urgent' ? '紧急' : '普通' }}
+              </span>
+              <span class="ch-ann-date">{{ ann.created_at?.slice(0, 10) }}</span>
+            </div>
+            <div class="ch-ann-card-title">{{ ann.title }}</div>
+            <p class="ch-ann-content">{{ ann.content }}</p>
+            <div class="ch-ann-meta">
+              <span v-if="ann.creator_name">发布者：{{ ann.creator_name }}</span>
+              <span v-if="ann.target_role && ann.target_role !== 'all'">面向：{{ formatAnnouncementTargetRole(ann.target_role) }}</span>
+              <span v-if="ann.target_class">班级：{{ ann.target_class }}</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
       <div v-if="loading" class="ch-loading">加载中…</div>
       <div v-else-if="!classes.length" class="ch-empty">
         暂无班级数据，请联系管理员配置辅导员–班级关系
@@ -420,6 +482,102 @@ onMounted(fetchData)
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 16px;
+}
+
+.ch-ann-section {
+  margin-bottom: 24px;
+  animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.08s both;
+}
+.ch-ann-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.ch-ann-kicker {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--text-faint);
+  margin-bottom: 6px;
+}
+.ch-ann-title {
+  font-family: 'DM Serif Display', serif;
+  font-size: 28px;
+  line-height: 1;
+  color: var(--text);
+  margin: 0;
+}
+.ch-ann-count {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.ch-ann-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+.ch-ann-card {
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: linear-gradient(180deg, var(--bg-card, var(--bg-sub)) 0%, var(--bg) 100%);
+  animation: cardIn 0.38s cubic-bezier(0.22,1,0.36,1) both;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.ch-ann-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--text-muted);
+}
+.ch-ann-card.urgent {
+  border-color: rgba(200,57,43,0.28);
+  box-shadow: inset 0 0 0 1px rgba(200,57,43,0.08);
+}
+.ch-ann-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.ch-ann-badge {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+.ch-ann-badge.badge-urgent {
+  background: rgba(200,57,43,0.12);
+  color: #C8392B;
+}
+.ch-ann-badge.badge-normal {
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+.ch-ann-date {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.ch-ann-card-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+.ch-ann-content {
+  margin: 0 0 14px;
+  color: var(--text-muted);
+  line-height: 1.7;
+  font-size: 14px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ch-ann-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12px;
+  color: var(--text-faint);
 }
 
 /* ── Card ── */
@@ -657,5 +815,24 @@ onMounted(fetchData)
   opacity: 0.85;
   color: var(--bg);
   transform: translateY(-1px);
+}
+@media (max-width: 900px) {
+  .ch-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+  }
+  .ch-stats {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .ch-msg {
+    margin: 16px 24px 0;
+  }
+  .ch-body {
+    padding: 24px 24px 36px;
+  }
 }
 </style>

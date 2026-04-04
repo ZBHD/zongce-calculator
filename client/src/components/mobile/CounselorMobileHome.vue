@@ -1,12 +1,16 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import axios from 'axios'
 import { useCounselorWorkflow } from '../useCounselorWorkflow.js'
+import { formatAnnouncementTargetRole } from '../../utils/announcementScope'
 
 const props = defineProps({ isDark: Boolean })
 const emit = defineEmits(['toggle-theme'])
 const router = useRouter()
 const user = JSON.parse(localStorage.getItem('user') || '{}')
+const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const token = () => localStorage.getItem('token')
 
 function logout() {
   localStorage.removeItem('token')
@@ -26,6 +30,8 @@ const {
 } = useCounselorWorkflow()
 
 const downloading = ref('')
+const announcements = ref([])
+const annDetail = ref(null)
 
 async function handleDownload(type, className) {
   if (downloading.value) return
@@ -36,6 +42,22 @@ async function handleDownload(type, className) {
     else await downloadClassFiles(className)
   } catch (e) { alert(e.message || '下载失败') }
   downloading.value = ''
+}
+
+async function fetchAnnouncements() {
+  try {
+    const params = new URLSearchParams()
+    if (user.role) params.set('role', user.role)
+    if (user.class_name) params.set('class', user.class_name)
+    if (user.college_id) params.set('college_id', user.college_id)
+    if (user.id) params.set('user_id', user.id)
+    const { data } = await axios.get(`${API}/announcements?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token()}` },
+    })
+    announcements.value = (data.data || []).slice(0, 4)
+  } catch {
+    announcements.value = []
+  }
 }
 
 const stageLabel = {
@@ -76,7 +98,9 @@ const stageCounts = computed(() => {
   return counts
 })
 
-onMounted(fetchData)
+onMounted(async () => {
+  await Promise.all([fetchData(), fetchAnnouncements()])
+})
 </script>
 
 <template>
@@ -119,6 +143,29 @@ onMounted(fetchData)
     <div v-if="loading" class="cmh-loading">加载中…</div>
 
     <template v-else-if="classes.length">
+      <div v-if="announcements.length" class="cmh-ann-list">
+        <button
+          v-for="ann in announcements"
+          :key="ann.id"
+          class="cmh-ann-card"
+          :class="ann.priority === 'urgent' ? 'urgent' : ''"
+          @click="annDetail = ann"
+        >
+          <div class="cmh-ann-top">
+            <span class="cmh-ann-badge" :class="ann.priority === 'urgent' ? 'badge-urgent' : 'badge-normal'">
+              {{ ann.priority === 'urgent' ? '紧急' : '普通' }}
+            </span>
+            <span class="cmh-ann-date">{{ ann.created_at?.slice(0, 10) }}</span>
+          </div>
+          <div class="cmh-ann-title">{{ ann.title }}</div>
+          <div class="cmh-ann-meta">
+            <span v-if="ann.creator_name">发布者：{{ ann.creator_name }}</span>
+            <span v-if="ann.target_role && ann.target_role !== 'all'">{{ formatAnnouncementTargetRole(ann.target_role) }}</span>
+            <span v-if="ann.target_class">{{ ann.target_class }}</span>
+          </div>
+        </button>
+      </div>
+
       <!-- 进度统计条 -->
       <div class="cmh-stats">
         <div
@@ -185,7 +232,22 @@ onMounted(fetchData)
       </div>
     </template>
 
-    <div v-else class="cmh-empty">暂无班级数据</div>
+    <transition name="sheet">
+      <div v-if="annDetail" class="cmh-overlay" @click.self="annDetail = null">
+        <div class="cmh-sheet">
+          <div class="cmh-sheet-tag">公告</div>
+          <div class="cmh-sheet-title">{{ annDetail.title }}</div>
+          <div v-if="annDetail.creator_name" class="cmh-sheet-meta">发布者：{{ annDetail.creator_name }}</div>
+          <div class="cmh-sheet-content">{{ annDetail.content }}</div>
+          <div class="cmh-sheet-foot">
+            <span v-if="annDetail.target_role && annDetail.target_role !== 'all'">面向：{{ formatAnnouncementTargetRole(annDetail.target_role) }}</span>
+            <span v-if="annDetail.target_class">班级：{{ annDetail.target_class }}</span>
+            <span>{{ annDetail.created_at?.slice(0,16)?.replace('T',' ') }}</span>
+          </div>
+          <button class="cmh-sheet-close" @click="annDetail = null">关闭</button>
+        </div>
+      </div>
+    </transition>
   </div>
 </template>
 
@@ -241,6 +303,60 @@ onMounted(fetchData)
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.cmh-ann-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.cmh-ann-card {
+  border: 1px solid var(--border, #e5e5e5);
+  background: var(--bg-card, #fff);
+  border-radius: 12px;
+  padding: 12px 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+.cmh-ann-card:active { transform: scale(0.99); }
+.cmh-ann-card.urgent { border-color: rgba(200, 57, 43, 0.28); }
+.cmh-ann-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.cmh-ann-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 20px;
+}
+.cmh-ann-badge.badge-urgent {
+  background: rgba(200, 57, 43, 0.12);
+  color: #C8392B;
+}
+.cmh-ann-badge.badge-normal {
+  background: var(--bg-hover, #f5f5f5);
+  color: var(--text-2, #666);
+}
+.cmh-ann-date {
+  font-size: 11px;
+  color: var(--text-faint, #bbb);
+}
+.cmh-ann-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1, #111);
+  margin-bottom: 6px;
+}
+.cmh-ann-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-3, #999);
 }
 .cmh-pending-badge {
   font-size: 11px;
@@ -357,4 +473,64 @@ onMounted(fetchData)
   color: var(--bg, #fff);
   transform: translateY(-1px);
 }
+.cmh-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 18, 24, 0.42);
+  display: flex;
+  align-items: flex-end;
+  z-index: 50;
+}
+.cmh-sheet {
+  width: 100%;
+  background: var(--bg, #fff);
+  border-radius: 20px 20px 0 0;
+  padding: 22px 18px calc(18px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cmh-sheet-tag {
+  font-size: 10px;
+  letter-spacing: 3px;
+  color: var(--text-faint, #bbb);
+}
+.cmh-sheet-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-1, #111);
+  line-height: 1.45;
+}
+.cmh-sheet-meta {
+  font-size: 12px;
+  color: var(--text-3, #999);
+}
+.cmh-sheet-content {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--text-2, #666);
+  white-space: pre-wrap;
+}
+.cmh-sheet-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-faint, #bbb);
+}
+.cmh-sheet-close {
+  margin-top: 4px;
+  border: 1px solid var(--border, #e5e5e5);
+  background: var(--bg-hover, #f5f5f5);
+  color: var(--text-2, #666);
+  border-radius: 10px;
+  padding: 12px 0;
+  font-size: 14px;
+  cursor: pointer;
+}
+.sheet-enter-active, .sheet-leave-active { transition: opacity 0.22s ease; }
+.sheet-enter-active .cmh-sheet { transition: transform 0.26s cubic-bezier(0.22,1,0.36,1); }
+.sheet-leave-active .cmh-sheet { transition: transform 0.2s ease; }
+.sheet-enter-from, .sheet-leave-to { opacity: 0; }
+.sheet-enter-from .cmh-sheet, .sheet-leave-to .cmh-sheet { transform: translateY(100%); }
 </style>

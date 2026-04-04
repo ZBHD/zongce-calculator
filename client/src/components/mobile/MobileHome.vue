@@ -55,6 +55,8 @@ async function loadAnnouncements() {
     const params = new URLSearchParams()
     if (user.role) params.set('role', user.role)
     if (user.class_name) params.set('class', user.class_name)
+    if (user.college_id) params.set('college_id', user.college_id)
+    if (user.id) params.set('user_id', user.id)
     const { data } = await axios.get(`${API}/announcements?${params.toString()}`, {
       headers: { Authorization: `Bearer ${token()}` }
     })
@@ -107,7 +109,10 @@ function scoreColor(v, max) {
     <!-- 公告横幅（可点击展开详情） -->
     <div v-if="announcements.length" class="mh-ann" @click="annDetail = announcements[0]">
       <span class="mh-ann-dot"></span>
-      <span class="mh-ann-text">{{ announcements[0].title }}</span>
+      <div class="mh-ann-copy">
+        <span class="mh-ann-text">{{ announcements[0].title }}</span>
+        <span v-if="announcements[0].creator_name" class="mh-ann-meta">发布者：{{ announcements[0].creator_name }}</span>
+      </div>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.5;flex-shrink:0">
         <path d="M9 18l6-6-6-6"/>
       </svg>
@@ -162,6 +167,7 @@ function scoreColor(v, max) {
         <div class="mh-sheet">
           <div class="mh-sheet-tag">公告</div>
           <div class="mh-sheet-title">{{ annDetail.title }}</div>
+          <div v-if="annDetail.creator_name" class="mh-sheet-meta">发布者：{{ annDetail.creator_name }}</div>
           <div class="mh-sheet-content">{{ annDetail.content }}</div>
           <div class="mh-sheet-time">{{ annDetail.created_at?.slice(0,16)?.replace('T',' ') }}</div>
           <button class="mh-sheet-close" @click="annDetail = null">关闭</button>
@@ -241,10 +247,23 @@ function scoreColor(v, max) {
   background: var(--m-accent);
   flex-shrink: 0;
 }
+.mh-ann-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .mh-ann-text {
   font-size: 13px;
   color: var(--m-text-muted);
-  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mh-ann-meta {
+  font-size: 11px;
+  color: var(--m-text-faint);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -373,6 +392,10 @@ function scoreColor(v, max) {
   font-weight: 700;
   color: var(--m-text);
   line-height: 1.4;
+}
+.mh-sheet-meta {
+  font-size: 12px;
+  color: var(--m-text-faint);
 }
 .mh-sheet-content {
   font-size: 14px;
