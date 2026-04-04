@@ -30,3 +30,9 @@ documents/
 *.log
 *.tmp
 *.bak
+
+# 忽略所有目录下的 JSON 文件                                                                                      
+*.json 
+
+# 忽略部署脚本                                                                                                                           
+deploy.sh 
