@@ -2,25 +2,12 @@
 node_modules/
 
 # 环境变量（含敏感信息，不提交）
-.env
 client/.env
 server/.env
 
 # 构建产物
 dist/
 client/dist/
-
-# 系统文件
-.DS_Store
-Thumbs.db
-
-# 编辑器
-.vscode/
-.idea/
-
-# 日志
-*.log
-logs/*.log
 
 # 临时文件
 ~$*
@@ -36,29 +23,18 @@ server/uploads/
 *.sln
 *.sw?
 
-.claude/ 
-# Claude 生成的文件
-
-documents/
-
+/*.js                                                                                                                                  
+/README.md                                                                                                                            
+                                                                                                                      ◐                  
+# 忽略项目目录        
+.claude/
+documents/                                                                                                                             
 logs/
-
-task_plan.md
-progress.md
-
-_check_header.js                                                                                                       
-_check_logs.js                                                                                                                         
-_check_metrics.js 
-_deploy_scp.js        
-_fix_cors.js     
-_fix_cors2.js                                                                                                                          
-_test_login.js
-_upload_fix.js
-railway.json
-package.json
-deploy.sh
-CLAUDE.md
-package-lock.json
-
-/*js
-!/README.md
+      
+# 其他忽略，无需变化                                                                                  
+node_modules/                                                                                                                          
+dist/
+.env
+.vscode/
+.DS_Store
+Thumbs.db
