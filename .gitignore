@@ -59,3 +59,6 @@ package.json
 deploy.sh
 CLAUDE.md
 package-lock.json
+
+/*js
+!/README.md
