@@ -89,6 +89,50 @@ function normalizeTargetRole(targetRole, callerRole) {
   return targetRole;
 }
 
+async function buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId) {
+  const counselorIds = [...new Set(
+    rows
+      .filter(row => row.creator_role === 'counselor')
+      .map(row => row.created_by)
+      .filter(Boolean)
+  )];
+  const counselorClassMap = await getCounselorClassMap(counselorIds);
+  const viewerManagedClasses = viewerRole === 'counselor' && viewerUserId
+    ? (await getCounselorClassMap([viewerUserId])).get(String(viewerUserId)) || new Set()
+    : new Set(viewerClass ? [viewerClass] : []);
+
+  return { counselorClassMap, viewerManagedClasses };
+}
+
+function isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, viewerUserId, context) {
+  if (!matchesTargetRole(row.target_role, viewerRole)) return false;
+
+  const isCreator = viewerUserId && String(row.created_by) === String(viewerUserId);
+  if (isCreator) return true;
+
+  if (row.target_class) {
+    if (viewerClass === row.target_class) return true;
+    if (context.viewerManagedClasses.has(row.target_class)) return true;
+    return false;
+  }
+
+  if (row.creator_role === 'college_admin') {
+    return !!viewerCollegeId && String(row.creator_college_id) === String(viewerCollegeId);
+  }
+
+  if (row.creator_role === 'counselor') {
+    const managedClasses = context.counselorClassMap.get(String(row.created_by)) || new Set();
+    return [...context.viewerManagedClasses].some(cls => managedClasses.has(cls));
+  }
+
+  if (row.creator_role === 'class_committee') {
+    const visibleClass = row.creator_class_name;
+    return !!visibleClass && context.viewerManagedClasses.has(visibleClass);
+  }
+
+  return true;
+}
+
 async function list(req, res) {
   try {
     const viewerRole = req.query.role || '';
@@ -109,45 +153,10 @@ async function list(req, res) {
        ORDER BY a.priority DESC, a.created_at DESC`
     );
 
-    const counselorIds = [...new Set(
-      rows
-        .filter(row => row.creator_role === 'counselor')
-        .map(row => row.created_by)
-        .filter(Boolean)
-    )];
-    const counselorClassMap = await getCounselorClassMap(counselorIds);
-    const viewerManagedClasses = viewerRole === 'counselor' && viewerUserId
-      ? (await getCounselorClassMap([viewerUserId])).get(String(viewerUserId)) || new Set()
-      : new Set(viewerClass ? [viewerClass] : []);
-
-    const data = rows.filter(row => {
-      if (!matchesTargetRole(row.target_role, viewerRole)) return false;
-
-      const isCreator = viewerUserId && String(row.created_by) === viewerUserId;
-      if (isCreator) return true;
-
-      if (row.target_class) {
-        if (viewerClass === row.target_class) return true;
-        if (viewerManagedClasses.has(row.target_class)) return true;
-        return false;
-      }
-
-      if (row.creator_role === 'college_admin') {
-        return !!viewerCollegeId && String(row.creator_college_id) === viewerCollegeId;
-      }
-
-      if (row.creator_role === 'counselor') {
-        const managedClasses = counselorClassMap.get(String(row.created_by)) || new Set();
-        return [...viewerManagedClasses].some(cls => managedClasses.has(cls));
-      }
-
-      if (row.creator_role === 'class_committee') {
-        const visibleClass = row.creator_class_name;
-        return !!visibleClass && viewerManagedClasses.has(visibleClass);
-      }
-
-      return true;
-    });
+    const visibilityContext = await buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId);
+    const data = rows.filter(row =>
+      isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, viewerUserId, visibilityContext)
+    );
 
     res.json({ success: true, data });
   } catch (e) {
@@ -157,16 +166,33 @@ async function list(req, res) {
 
 async function listAll(req, res) {
   try {
+    const viewerUser = await getUserById(req.user.id);
+    if (!viewerUser) {
+      return res.status(401).json({ success: false, message: '用户不存在或登录已失效' });
+    }
+
+    const viewerRole = viewerUser.role || '';
+    const viewerClass = viewerUser.class_name || '';
+    const viewerCollegeId = viewerUser.college_id ? String(viewerUser.college_id) : '';
+    const viewerUserId = String(viewerUser.id);
+
     const [rows] = await pool.query(
       `SELECT a.id, a.title, a.content, a.priority,
-              COALESCE(a.target_role, 'all') as target_role,
-              a.target_class, a.starts_at, a.expires_at, a.created_at,
-              u.name as creator_name
+              COALESCE(a.target_role, 'all') AS target_role,
+              a.target_class, a.starts_at, a.expires_at, a.created_at, a.created_by,
+              u.name AS creator_name, u.role AS creator_role,
+              u.college_id AS creator_college_id, u.class_name AS creator_class_name
        FROM announcements a
        LEFT JOIN users u ON a.created_by = u.id
        ORDER BY a.created_at DESC`
     );
-    res.json({ success: true, data: rows });
+
+    const visibilityContext = await buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId);
+    const data = rows.filter(row =>
+      isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, viewerUserId, visibilityContext)
+    );
+
+    res.json({ success: true, data });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
