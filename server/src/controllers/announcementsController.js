@@ -8,6 +8,12 @@ const ALLOWED_TARGET_ROLES = {
   class_committee: ['all', 'student'],
 };
 
+// 解析逗号分隔的多值字段，兼容旧单值数据
+function parseMulti(val) {
+  if (!val) return [];
+  return val.split(',').map(s => s.trim()).filter(Boolean);
+}
+
 // 模块加载时自动建表 + 迁移新字段
 async function initTable() {
   try {
@@ -24,13 +30,17 @@ async function initTable() {
     `);
     const migrations = [
       `ALTER TABLE announcements ADD COLUMN starts_at DATETIME NULL`,
-      `ALTER TABLE announcements ADD COLUMN target_role VARCHAR(50) NULL DEFAULT 'all'`,
-      `ALTER TABLE announcements ADD COLUMN target_class VARCHAR(100) NULL`,
+      `ALTER TABLE announcements ADD COLUMN target_role VARCHAR(200) NULL DEFAULT 'all'`,
+      `ALTER TABLE announcements ADD COLUMN target_class TEXT NULL`,
     ];
     for (const sql of migrations) {
       try { await pool.query(sql); console.log('[announcements] 迁移成功:', sql.slice(0, 50)); }
       catch (e) { if (e.errno !== 1060) console.error('[announcements] 迁移失败:', e.message); }
     }
+    // 扩展 target_role 字段长度以支持多值
+    try {
+      await pool.query(`ALTER TABLE announcements MODIFY COLUMN target_role VARCHAR(200) NULL DEFAULT 'all'`);
+    } catch (e) { /* ignore */ }
     console.log('[announcements] 表初始化完成');
   } catch (err) {
     console.error('[announcements] 建表失败:', err);
@@ -72,21 +82,23 @@ async function getCounselorClassMap(counselorIds = []) {
   return map;
 }
 
-function matchesTargetRole(targetRole, viewerRole) {
-  if (!viewerRole) return !targetRole || targetRole === 'all';
-  if (!targetRole || targetRole === 'all') return true;
-  if (targetRole === viewerRole) return true;
-  if (targetRole === 'admin') {
+// 多值 target_role 匹配：只要 viewerRole 命中任意一个目标角色即可见
+function matchesTargetRole(targetRoleRaw, viewerRole) {
+  const targets = parseMulti(targetRoleRaw);
+  if (!targets.length || targets.includes('all')) return true;
+  if (!viewerRole) return false;
+  if (targets.includes(viewerRole)) return true;
+  if (targets.includes('admin')) {
     return ['school_admin', 'college_admin', 'counselor', 'class_committee'].includes(viewerRole);
   }
   return false;
 }
 
-function normalizeTargetRole(targetRole, callerRole) {
-  if (!targetRole || targetRole === 'admin') {
-    return callerRole === 'school_admin' ? 'school_admin' : 'all';
+function normalizeTargetRoles(targetRoles, callerRole) {
+  if (!targetRoles || !targetRoles.length) {
+    return [callerRole === 'school_admin' ? 'school_admin' : 'all'];
   }
-  return targetRole;
+  return targetRoles;
 }
 
 async function buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId) {
@@ -97,9 +109,15 @@ async function buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserI
       .filter(Boolean)
   )];
   const counselorClassMap = await getCounselorClassMap(counselorIds);
-  const viewerManagedClasses = viewerRole === 'counselor' && viewerUserId
-    ? (await getCounselorClassMap([viewerUserId])).get(String(viewerUserId)) || new Set()
-    : new Set(viewerClass ? [viewerClass] : []);
+  // college_admin / school_admin 不"管理"任何班级，强制为空 Set
+  let viewerManagedClasses;
+  if (viewerRole === 'counselor' && viewerUserId) {
+    viewerManagedClasses = (await getCounselorClassMap([viewerUserId])).get(String(viewerUserId)) || new Set();
+  } else if (viewerRole === 'college_admin' || viewerRole === 'school_admin') {
+    viewerManagedClasses = new Set();
+  } else {
+    viewerManagedClasses = new Set(viewerClass ? [viewerClass] : []);
+  }
 
   return { counselorClassMap, viewerManagedClasses };
 }
@@ -110,9 +128,16 @@ function isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, vi
   const isCreator = viewerUserId && String(row.created_by) === String(viewerUserId);
   if (isCreator) return true;
 
-  if (row.target_class) {
-    if (viewerClass === row.target_class) return true;
-    if (context.viewerManagedClasses.has(row.target_class)) return true;
+  // college_admin / school_admin 不可见辅导员或班委发布的公告
+  if (viewerRole === 'college_admin' || viewerRole === 'school_admin') {
+    if (row.creator_role === 'counselor' || row.creator_role === 'class_committee') return false;
+  }
+
+  // 多值 target_class：只要 viewer 命中任意一个目标班级即可见
+  const targetClasses = parseMulti(row.target_class);
+  if (targetClasses.length) {
+    if (viewerClass && targetClasses.includes(viewerClass)) return true;
+    if ([...context.viewerManagedClasses].some(cls => targetClasses.includes(cls))) return true;
     return false;
   }
 
@@ -215,24 +240,40 @@ async function create(req, res) {
       return res.status(401).json({ success: false, message: '用户不存在或登录已失效' });
     }
 
-    const targetRole = normalizeTargetRole(req.body.target_role, caller.role);
+    // 支持多值 target_role（数组或逗号字符串）
     const allowedRoles = ALLOWED_TARGET_ROLES[caller.role] || [];
-    if (!VALID_TARGET_ROLES.includes(targetRole) || !allowedRoles.includes(targetRole)) {
-      return res.status(403).json({ success: false, message: '该角色不能向所选群体发布公告' });
+    let rawTargetRoles = req.body.target_roles;
+    if (!rawTargetRoles) {
+      rawTargetRoles = req.body.target_role ? [req.body.target_role] : [];
     }
+    if (!Array.isArray(rawTargetRoles)) rawTargetRoles = [rawTargetRoles];
+    rawTargetRoles = rawTargetRoles.map(r => String(r).trim()).filter(Boolean);
 
-    const rawTargetClass = String(req.body.target_class || '').trim();
-    let normalizedTargetClass = rawTargetClass || null;
+    const targetRoles = normalizeTargetRoles(rawTargetRoles, caller.role);
+    for (const tr of targetRoles) {
+      if (!VALID_TARGET_ROLES.includes(tr) || !allowedRoles.includes(tr)) {
+        return res.status(403).json({ success: false, message: `该角色不能向"${tr}"群体发布公告` });
+      }
+    }
+    const targetRoleStr = targetRoles.join(',');
+
+    // 支持多值 target_class（数组或逗号字符串）
+    let rawTargetClasses = req.body.target_classes;
+    if (!rawTargetClasses) {
+      rawTargetClasses = req.body.target_class ? [req.body.target_class] : [];
+    }
+    if (!Array.isArray(rawTargetClasses)) rawTargetClasses = [rawTargetClasses];
+    rawTargetClasses = rawTargetClasses.map(c => String(c).trim()).filter(Boolean);
 
     if (caller.role === 'class_committee') {
-      const ownClass = caller.class_name || req.user.class_name;
+      const ownClass = caller.class_name;
       if (!ownClass) {
         return res.status(400).json({ success: false, message: '当前班委账号未绑定班级' });
       }
-      if (rawTargetClass && rawTargetClass !== ownClass) {
+      if (rawTargetClasses.length && rawTargetClasses.some(c => c !== ownClass)) {
         return res.status(403).json({ success: false, message: '班委只能向本班发布公告' });
       }
-      normalizedTargetClass = ownClass;
+      rawTargetClasses = [ownClass];
     }
 
     if (caller.role === 'counselor') {
@@ -241,33 +282,28 @@ async function create(req, res) {
       if (!managedClasses.size) {
         return res.status(400).json({ success: false, message: '当前辅导员未绑定班级，暂不能发布公告' });
       }
-      if (rawTargetClass && !managedClasses.has(rawTargetClass)) {
+      if (rawTargetClasses.length && rawTargetClasses.some(c => !managedClasses.has(c))) {
         return res.status(403).json({ success: false, message: '辅导员只能向自己所带班级发布公告' });
       }
     }
 
-    if (caller.role === 'college_admin' && rawTargetClass) {
+    if (caller.role === 'college_admin' && rawTargetClasses.length) {
       const classCollegeMap = await getClassCollegeMap();
-      const classCollegeId = classCollegeMap.get(rawTargetClass);
-      if (!classCollegeId || String(classCollegeId) !== String(caller.college_id)) {
-        return res.status(403).json({ success: false, message: '院学工办只能向本院班级发布公告' });
+      for (const cls of rawTargetClasses) {
+        const classCollegeId = classCollegeMap.get(cls);
+        if (!classCollegeId || String(classCollegeId) !== String(caller.college_id)) {
+          return res.status(403).json({ success: false, message: `院学工办只能向本院班级发布公告（${cls}不属于本院）` });
+        }
       }
     }
+
+    const targetClassStr = rawTargetClasses.length ? rawTargetClasses.join(',') : null;
 
     await pool.query(
       `INSERT INTO announcements
        (title, content, priority, created_by, starts_at, expires_at, target_role, target_class)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        title,
-        content,
-        priority,
-        caller.id,
-        starts_at,
-        expires_at,
-        targetRole,
-        normalizedTargetClass,
-      ]
+      [title, content, priority, caller.id, starts_at, expires_at, targetRoleStr, targetClassStr]
     );
 
     res.status(201).json({ success: true });

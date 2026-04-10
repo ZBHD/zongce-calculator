@@ -35,4 +35,8 @@ documents/
 *.json 
 
 # 忽略部署脚本                                                                                                                           
-deploy.sh 
+deploy.sh
+
+# Ignore per-package env files
+client/.env*
+server/.env* 
