@@ -137,7 +137,7 @@ async function handleChangePassword() {
           </svg>
         </div>
 
-        <h1 class="brand-title">综合测评计算器</h1>
+        <h1 class="brand-title">综测智评平台</h1>
         <p class="brand-sub">邯郸学院 · 信息工程学院</p>
 
         <div class="feature-list">
@@ -156,7 +156,7 @@ async function handleChangePassword() {
         </div>
       </div>
 
-      <div class="year-badge">2026 · v0.0.14</div>
+      <div class="year-badge">2026 · v0.0.15</div>
     </div>
 
     <!-- 右侧登录区 -->

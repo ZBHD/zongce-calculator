@@ -4,9 +4,13 @@ const bcrypt = require('bcryptjs');
 // GET /api/users - 列表（支持筛选和分页）
 async function list(req, res) {
   try {
-    const { role, class_name, keyword, page = 1, pageSize = 20 } = req.query;
+    const { role, class_name, keyword, grade, archived = '0', page = 1, pageSize = 20 } = req.query;
     const conditions = [];
     const values = [];
+
+    // 归档过滤
+    conditions.push('is_archived = ?');
+    values.push(archived === '1' ? 1 : 0);
 
     // 数据范围过滤：根据操作者角色限制可见数据
     const callerRole = req.user.role;
@@ -33,13 +37,14 @@ async function list(req, res) {
     // school_admin 不加范围限制，可看全部
 
     if (role) { conditions.push('role = ?'); values.push(role); }
-    if (class_name) { conditions.push('class_name = ?'); values.push(class_name); }
+    if (class_name) { conditions.push('class_name LIKE ?'); values.push(`%${class_name}%`); }
+    if (grade) { conditions.push('class_name LIKE ?'); values.push(`${grade}级%`); }
     if (keyword) { conditions.push('(name LIKE ? OR student_id LIKE ?)'); values.push(`%${keyword}%`, `%${keyword}%`); }
     const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
     const offset = (parseInt(page) - 1) * parseInt(pageSize);
     const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM users ${where}`, values);
     const [rows] = await pool.query(
-      `SELECT id, student_id, name, role, class_name, college_id, is_first_login, created_at FROM users ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+      `SELECT id, student_id, name, role, class_name, college_id, is_first_login, is_archived, created_at FROM users ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
       [...values, parseInt(pageSize), offset]
     );
     res.json({ success: true, data: rows, total, page: parseInt(page), pageSize: parseInt(pageSize) });
@@ -230,4 +235,69 @@ async function getClasses(req, res) {
   }
 }
 
-module.exports = { list, get, create, update, remove, batchImport, getClasses };
+// PUT /api/users/batch-update - 批量修改角色/班级
+async function batchUpdate(req, res) {
+  try {
+    const { ids, role, class_name } = req.body;
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ success: false, message: 'ids 不能为空' });
+    }
+    if (role === undefined && class_name === undefined) {
+      return res.status(400).json({ success: false, message: '至少提供 role 或 class_name 之一' });
+    }
+    const VALID_ROLES = ['student', 'class_committee', 'counselor', 'college_admin', 'school_admin'];
+    if (role !== undefined && !VALID_ROLES.includes(role)) {
+      return res.status(400).json({ success: false, message: '无效的角色值' });
+    }
+    const fields = [];
+    const values = [];
+    if (role !== undefined) { fields.push('role = ?'); values.push(role); }
+    if (class_name !== undefined) { fields.push('class_name = ?'); values.push(class_name); }
+    const placeholders = ids.map(() => '?').join(',');
+    const [result] = await pool.query(
+      `UPDATE users SET ${fields.join(', ')} WHERE id IN (${placeholders})`,
+      [...values, ...ids]
+    );
+    res.json({ success: true, affected: result.affectedRows });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// PUT /api/users/batch-archive - 批量归档
+async function batchArchive(req, res) {
+  try {
+    const { ids } = req.body;
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ success: false, message: 'ids 不能为空' });
+    }
+    const placeholders = ids.map(() => '?').join(',');
+    const [result] = await pool.query(
+      `UPDATE users SET is_archived = 1 WHERE id IN (${placeholders})`,
+      ids
+    );
+    res.json({ success: true, affected: result.affectedRows });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+// PUT /api/users/batch-restore - 批量恢复
+async function batchRestore(req, res) {
+  try {
+    const { ids } = req.body;
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ success: false, message: 'ids 不能为空' });
+    }
+    const placeholders = ids.map(() => '?').join(',');
+    const [result] = await pool.query(
+      `UPDATE users SET is_archived = 0 WHERE id IN (${placeholders})`,
+      ids
+    );
+    res.json({ success: true, affected: result.affectedRows });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+module.exports = { list, get, create, update, remove, batchImport, getClasses, batchUpdate, batchArchive, batchRestore };
