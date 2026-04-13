@@ -1,0 +1,296 @@
+## v0.0.16
+## 2026-04-13 10:58:01
+
+**文件**：`server/src/services/documentParser.js`、`server/src/services/deepseekService.js`、`server/src/controllers/metricsImportController.js`、`server/src/routes/metricsImport.js`、`server/src/index.js`、`server/src/middleware/upload.js`、`server/.env.example`、`server/.env`、`client/src/views/MetricsManage.vue`
+
+**问题**：
+1. 管理员需要手动逐条录入综测指标，效率低下且容易出错
+2. 各学院的综测评价办法通常以 Word 或 PDF 文档形式存在，无法快速转换为系统可用的数据结构
+
+**解决**：
+1. 后端新增 AI 指标文档识别导入功能：支持上传 .docx/.pdf 格式的综测评价办法文档
+2. 使用 mammoth 和 pdf-parse 提取文档纯文本，调用 DeepSeek API 解析指标结构
+3. 返回结构化 JSON 数据供管理员预览编辑，确认后批量写入 metric_categories 和 metrics 表
+4. 扩展 upload.js 支持 .docx 文件上传格式
+5. 前端 MetricsManage.vue 新增 AI 智能导入按钮和对话框，包含文件上传、解析进度指示、预览表格等完整交互流程
+6. 添加 DEEPSEEK_API_KEY 环境变量配置
+7. 仅 college_admin 和 school_admin 权限用户可访问此功能
+
+---
+
+## v0.0.15
+## 2026-04-12 17:00:07
+
+**文件**：`client/src/views/UserManage.vue`、`server/src/controllers/usersController.js`、`server/src/routes/users.js`、`client/.env.production`、`client/src/views/Login.vue`
+
+**问题**：
+1. 线上域名环境登录 404：构建产物内 API 基础路径为 `/project/zongce/api`，域名部署实际路径为 `/zongce/api`
+2. 域名环境用户列表 401：浏览器本地无有效 Token，导致「加载用户列表失败」
+3. 用户管理缺少年级筛选、班级模糊搜索、归档切换和批量操作能力
+
+**解决**：
+1. 生产环境改用 `VITE_API_URL=/zongce/api` 重建前端，或对已部署资产执行 sed 热修复；统一部署目录为 `/www/wwwroot/personal_website/zongce`
+2. 登录页引导重新登录并本地持久化 Token，列表请求带上 `Authorization: Bearer <token>`
+3. 后端 usersController：list 新增 `archived`、`grade` 参数；`class_name` 模糊匹配；按调用者角色限制可见范围；新增 `batchUpdate`、`batchArchive`、`batchRestore` 三个批量接口及路由
+4. 前端 UserManage：新增年级下拉、班级模糊输入、正常/已归档 Tab、复选框多选、批量修改/归档/恢复操作栏与弹窗
+5. 同步登录页版本号显示为 `2026 · v0.0.15`
+
+---
+## v0.0.15
+## 2026-04-04 22:15:00
+
+**文件**：`server/src/controllers/announcementsController.js`、`client/src/utils/announcementScope.js`、`client/src/views/Home.vue`、`client/src/views/Audit.vue`、`client/src/components/AnnouncementsManage.vue`、`client/src/components/CounselorHome.vue`、`client/src/components/mobile/MobileHome.vue`、`client/src/components/mobile/CommitteeMobileHome.vue`、`client/src/components/mobile/CounselorMobileHome.vue`、`client/src/components/mobile/CounselorMobileAnnouncements.vue`
+
+**问题**：
+1. 公告横幅和管理页面不显示发布者信息
+2. 不同角色发布公告时可选择无权限的班级/学院，导致后端返回 403 错误
+3. 辅导员首页（桌面端）发布公告后不显示公告列表
+4. 手机端全角色无公告显示（学生、班委、辅导员均无）
+
+**解决**：
+1. 后端 announcementsController.js 新增 ALLOWED_TARGET_ROLES 权限映射，create() 函数验证 target_role 和 target_class 权限，list() 函数根据用户角色/班级/学院过滤可见公告
+2. 前端新建 `client/src/utils/announcementScope.js` 共享工具，导出 formatAnnouncementTargetRole()、getAnnouncementTargetOptions()、shouldLockAnnouncementClass() 三个函数，统一各组件的公告配置
+3. 所有公告显示处（横幅、列表、详情）补充 creator_name 字段显示
+4. Audit.vue 新增 collegeList 和 filteredClassList，校级管理员看学院列表，院级/辅导员看班级列表，防止误选导致 403
+5. CounselorHome.vue 新增 fetchAnnouncements() 函数，首页显示最近 4 条公告卡片
+6. 手机端 MobileHome.vue、CommitteeMobileHome.vue、CounselorMobileHome.vue 均新增公告列表和详情 sheet，支持点击展开查看完整内容
+7. 移除各组件中重复的 formatAnnouncementTargetRole 本地函数，统一使用共享工具
+
+---
+## v0.0.14
+## 2026-03-29 17:30:27
+
+**文件**：`client/src/components/SchoolAudit.vue`、`client/src/components/mobile/CounselorMobileHome.vue`、`client/src/components/useCounselorWorkflow.js`、`server/src/controllers/exportController.js`、`client/src/style.css`
+**问题**：
+1. 校学工办审核管理有三个单独下载按钮（综测排名/学习成绩/佐证材料），校学工办应只能一键下载完整材料包
+2. 校学工办一键下载 zip 目录结构含年级层，年级命名用换算逻辑（前两位+20）不准确
+3. 辅导员手机端首页无下载功能
+4. 辅导员手机端暗色模式下文字/背景不可见（CSS 变量 --bg-card、--text-1/2/3 未在 style.css 中定义暗色值）
+5. 辅导员手机端右上角日夜切换/退出登录按钮暗色模式下不可见（使用了未定义的 --card-bg 变量，fallback 为亮色）
+**解决**：
+1. 删除 SchoolAudit.vue 中三个单独下载按钮，一键下载按钮改为全宽深色醒目样式
+2. zip 结构改为 `xxx学院_综测材料包/2025级/班级名/`，年级直接取班级名前四位数字
+3. CounselorMobileHome.vue 新增三个下载按钮（综测排名/学习成绩/材料包），复用 useCounselorWorkflow 的下载函数，同时补充 semName 导出
+4. style.css 补充 --bg-card、--text-1、--text-2、--text-3 的亮色和暗色定义
+5. 图标按钮改用 var(--bg-hover) 和 var(--border) 替换 var(--card-bg, #f5f5f5)，暗色模式正常显示
+
+---
+## v0.0.13
+## 2026-03-28 05:31:45
+
+**文件**：`client/src/components/MyApps.vue`、`client/src/views/Audit.vue`、`client/src/components/CollegeAudit.vue`、`client/src/components/SchoolAudit.vue`、`client/src/components/mobile/MobileApps.vue`、`client/src/components/mobile/CounselorMobileConfirm.vue`、`server/src/routes/appeals.js`、`server/src/routes/export.js`、`server/src/routes/report.js`
+
+**问题 1（UI）**：各下载按钮内图标与文字垂直错位，视觉不一致
+**解决**：将所有下载按钮的伪元素 SVG 替换为内联 SVG，配合 `display:inline-flex; align-items:center; gap:5px` 实现精准垂直居中，统一 `dl-icon` 尺寸 12-13px，`flex-shrink:0`
+
+**问题 2（权限 Bug）**：`appeals.js` 使用旧角色名 `admin`，导致 `school_admin` 和 `counselor` 无法处理申诉
+**解决**：`requireRole('admin', 'class_committee')` → `requireRole('school_admin', 'counselor', 'class_committee')`
+
+**问题 3（权限 Bug）**：`export.js` ranking/academic 路由含无效角色名 `admin`
+**解决**：移除两条导出路由中的 `'admin'`
+
+**问题 4（权限 Bug）**：`report.js` 报告权限判断为 `role !== 'admin'`，导致 `school_admin` 无法查看他人报告
+**解决**：`role !== 'admin'` → `role !== 'school_admin'`
+
+---
+
+## v0.0.12
+## 2026-03-27 03:02:41
+
+**文件**：`client/src/views/MobileApp.vue`、`client/src/components/mobile/MobileHome.vue`、`client/src/components/mobile/MobileApps.vue`、`client/src/components/mobile/MobileSubmit.vue`、`client/src/components/mobile/MobileSimulate.vue`、`client/src/components/mobile/CommitteeHome.vue`（手机班委端）、`client/src/components/mobile/CounselorMobileHome.vue`、`client/src/components/SchoolHome.vue`、`client/src/components/CollegeHome.vue`、`client/src/components/CounselorHome.vue`、`client/src/components/CommitteeHome.vue`、`client/src/components/CommitteeSubmit.vue`、`client/src/components/CounselorConfirm.vue`、`client/src/components/CollegesManage.vue`、`client/src/components/CounselorClassesManage.vue`、`client/src/components/AnnouncementsManage.vue`、`client/src/components/WorkflowProgress.vue`、`client/src/components/SchoolAudit.vue`、`client/src/components/CollegeAudit.vue`、`client/src/router/index.js`、`server/src/index.js`、`server/src/controllers/applicationsController.js`、`server/src/controllers/usersController.js`、`server/src/controllers/exportController.js`、`server/src/middleware/upload.js`
+
+**新功能（架构升级：双端→五端）**：
+1. **学生手机端**（MobileApp.vue）：完整上线，含首页综测总览、填报申报（学生干部分组单选+上限约束）、申请记录时间线（含审批人）、申诉功能、成绩模拟、退出登录
+2. **班委手机端**（CommitteeMobileHome/Audit/Me）：独立手机端首页，含待审/申诉/已审三 Tab 审核列表、个人信息页
+3. **辅导员手机端**（CounselorMobileHome）：辅导员专属手机端，查看各班汇总进度并一键确认
+4. **学院管理端**（CollegeHome/CollegeAudit）：学院管理员独立首页，管辖学院内用户管理、综测导出
+5. **校级管理端**（SchoolHome/SchoolAudit）：全校级首页，跨学院统计、学院管理、辅导员班级分配
+6. **工作流进度**（WorkflowProgress）：可视化五阶段流转（填报中→班委提交→辅导员确认→学院提交→完成）
+7. **辅导员确认**（CounselorConfirm）：辅导员查看各班申报状态并一键确认或退回
+8. **班委提交**（CommitteeSubmit）：班委汇总本班申报后提交给辅导员
+9. **学院管理**（CollegesManage）：学院 CRUD 管理
+10. **辅导员班级管理**（CounselorClassesManage）：为辅导员分配管辖班级
+11. **公告管理独立面板**（AnnouncementsManage）：发布/删除公告，支持定向推送角色/班级
+12. 附件上传扩展支持 HEIC/WebP 格式
+
+**安全加固（CRITICAL×7 + HIGH×14 共 21 项）**：
+1. CORS 改为 ALLOWED_ORIGINS 环境变量白名单，禁止任意域跨域读取
+2. 登录接口加 express-rate-limit（15分钟/10次），防暴力破解
+3. GET /applications/:id 加行级所有权校验，防 IDOR 枚举他人申请
+4. 申报提交 score_claimed 加范围校验（0 ~ metrics.max_score）
+5. 班委自审检查改为无条件执行，修复空实现绕过
+6. batchReview() 加 JOIN users 班级/学院归属校验，防越权批量审核
+7. remove() 加班委班级归属校验，防越权删除
+8. exportController 导出报告角色判断修正（'admin'→正确角色集合）
+9. 所有附件路径加 path.resolve + startsWith 路径穿越防护
+10. 前端 4 文件 token 改为函数形式，刷新后令牌即时生效
+11. resolveUrl 加同源校验，防开放重定向
+12. route.query.tab 加白名单过滤
+13. college_admin 跨学院保护与角色白名单，防权限提升至 school_admin
+14. batchImport() 按调用者角色限制可创建角色
+15. 健康检查接口隐藏数据库错误详情
+
+---
+
+## v0.0.11
+## 2026-03-26 23:05:43
+
+**文件**：`client/src/views/Home.vue`、`client/src/components/mobile/MobileHome.vue`、`client/src/components/mobile/MobileApps.vue`、`client/src/views/SemesterManage.vue`、`server/src/controllers/applicationsController.js`、`server/src/controllers/announcementsController.js`、`client/vite.config.js`
+**问题**：1. 公告发布后学生端不显示横幅；2. 管理员端无法查看学生上传图片；3. 已过期公告横幅仍显示；4. 历史公告列表无滚动；5. 学期管理归档状态缺少下载入口；6. 手机端公告无法查看详情；7. 手机端申请记录无时间线；8. 管理员申请统计板块样式陈旧；9. 时间线缺少审批人信息
+**解决**：SQL 字段 u.username→u.name 修复公告查询；新增 adminBanners ref 分离管理员/学生横幅；closedAnnouncements 改为不可变 Set 修复响应式；Vite 代理补充 /project/zongce/uploads；公告列表改为 max-height+overflow-y:auto；学期归档改为一键下载三文件；手机端公告点击弹出 action sheet 详情；手机端申请记录新增时间线；管理员首页申请统计还原为竖排圆角卡片含进度条，百分比移至右侧垂直居中，数字放大；后端 list 查询 JOIN reviewer 用户表返回 reviewer_name，时间线显示审批人
+
+---
+
+## v0.0.1
+## 2026-03-24 23:21:22
+
+**文件**：`client/src/views/Submission.vue`
+**问题**：学生二次提交填报时，前端会先撤回所有 pending 申请再重新提交，导致之前已提交的其他指标记录被覆盖删除
+**解决**：提交前仅撤回本次同样选中的同一 metric_id 的 pending 申请，不影响其他已提交项
+
+---
+
+## v0.0.2
+## 2026-03-24 23:21:22
+
+**文件**：`client/src/views/Submission.vue`
+**问题**：1. 课程平均分（formula 类型）已提交 pending 状态时，二次打开页面仍强制要求重新输入；2. 提交后 avgInput 被清空，下次进入无法看到已填值
+**解决**：formula 类型若已有 pending 申请则跳过验证与提交；reset formState 时对已提交指标保留 avgInput 值
+
+---
+
+## v0.0.3
+## 2026-03-24 23:21:22
+
+**文件**：`client/src/views/Submission.vue`、数据库 `metrics` 表
+**问题**：「满足思想素养6项基础条件」指标名称冗长，且显示上传附件按钮
+**解决**：数据库将 id=100 的指标名改为「思想素养基础分」；前端上传区改为 `v-if="formState[m.id]?.checked && m.requires_proof"`，requires_proof=0 的指标不显示上传按钮
+
+---
+
+## v0.0.4
+## 2026-03-25 00:12:18
+
+**文件**：`client/src/views/Submission.vue`、`client/src/components/MyApps.vue`、`client/src/components/SimulatePanel.vue`、`client/src/views/Home.vue`、`server/src/controllers/applicationsController.js`
+**问题**：
+1. 学生干部模块所有子类混在一起，无法区分来源，且无独立单选逻辑
+2. 综测填报 checkbox 和 radio 在日/夜模式下不可见
+3. 我的申请状态标签无背景色，视觉区分不明显
+4. 批量审核通过后 score_approved 为 NULL，导致学生端首页和冲刺模拟页综测得分始终为0
+5. 冲刺模拟总分用加权公式计算，与实际规则不符（应直接相加）
+6. 冲刺模拟页滚动时左侧得分面板和标题随页面一起滚动
+**解决**：
+1. 新增 CADRE_GROUPS 定义5个子分组（班级干部、学校学生会、学生社团、志愿服务组织、其他学生组织），每组独立单选，整体上限10分
+2. checkbox/radio 统一加 border + background 样式，选中态用 accent 色填充
+3. 状态标签改为带背景色 badge，日/夜模式分别配色
+4. batchReview 函数同时查询 score_claimed，通过时将 score_approved 设为 score_claimed；并对数据库中历史 NULL 记录执行 UPDATE 补填
+5. 将 `a * 0.6 + m * 0.25 + p * 0.15` 改为 `a + m + p`
+6. 重构 SimulatePanel 布局，头部和左侧得分面板固定，右侧项目列表独立 `overflow-y: auto` 滚动
+
+---
+
+## v0.0.5
+## 2026-03-25 02:48:30
+
+**文件**：`client/src/views/Home.vue`、`client/src/views/Login.vue`、`server/src/controllers/authController.js`、`server/src/routes/auth.js`
+**问题**：管理员首页统计卡片下方大片空白，日历格子日期难以辨认，登录动态数据价值低
+**解决**：
+1. 新增 login_logs 表记录登录IP/UA，后端 authController 登录成功后异步写入，新增 GET /auth/login-logs 接口
+2. 管理员首页新增底部两列：左侧三张统计数字卡片（待审核/申诉中/已审批，含彩色竖条+大数字+百分比，点击跳转对应审核Tab），右侧审核日历热力图
+3. 日历格子从 aspect-ratio:1 改为 min-height:36px，日期字号从11px升至13px，空占位格透明，有数据格背景色更鲜明
+4. 删除上方三条横向状态轨道，改为底部左侧三张卡片（数字+百分比）
+5. 管理员侧边栏新增工作时长计时器和随机励志语
+6. 修复工作时长文字不可见问题（CSS变量叠加导致几乎透明，改用硬编码rgba颜色）
+7. 品牌名/Logo/用户头像/登录页全面视觉升级，标题字体统一Noto Serif SC 24px
+
+---
+
+## v0.0.6
+## 2026-03-25 04:18:00
+
+**文件**：`client/src/views/Home.vue`、`client/src/App.vue`、`client/src/views/SemesterManage.vue`、`client/src/views/UserManage.vue`、`client/src/views/MetricsManage.vue`、`client/src/views/Audit.vue`、`client/src/views/Submission.vue`、`client/src/components/MyApps.vue`、`client/src/components/SimulatePanel.vue`、`documents/Animation_effect_htu.md`
+**问题**：
+1. 管理员首页日历日期数字辨认困难，hover 时显示信息体验差
+2. 整站缺乏页面切换和元素入场动效，视觉体验生硬
+3. MySQL 因被外网攻击（IP: 64.89.163.93 触发正常关机 + relay log 文件名损坏）导致无法启动，数据库 zongce_db 被删除并留下勒索信息
+**解决**：
+1. 日历格子 hover 时 scale(1.28) 放大并显示当日条数（含单位「条」），默认只显示日期和热力颜色，空格完全透明
+2. 所有页面/组件统一添加 `pageFadeUp` 入场动效（0.38~0.42s，cubic-bezier(0.22,1,0.36,1)，多元素 nth-child 错落延迟），App.vue 添加路由级过渡，Home.vue 子面板切换添加 `<Transition>`，新增 `documents/Animation_effect_htu.md` 动效规范文档
+3. 清除损坏的 master-/relay-log- 文件，修复 MySQL 启动；加固安全（bind-address=127.0.0.1，修改 root 密码）；重建 zongce_db，从 test_namelist.xlsx 批量导入 41 名用户（40学生+1管理员）
+
+---
+
+## v0.0.8
+## 2026-03-25 21:54:12
+
+**文件**：`server/.env`（服务器）
+**问题**：服务器 `.env` 文件丢失，`JWT_SECRET` 为空，后端所有需要鉴权的 API 均返回 401，前端表现为「加载指标失败」及全部页面数据无法加载
+**解决**：通过 `set +H`（关闭 bash 历史扩展）后逐行 `echo` 写入 `.env`，重建七个必要环境变量（PORT/DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME/JWT_SECRET），执行 `pm2 restart zongce-server --update-env` 重启后端，重新登录获取有效 Token
+**下次复现时**：SSH 登录服务器后依次执行：
+```bash
+set +H
+echo 'PORT=3000' > /www/wwwroot/zongce/server/.env
+echo 'DB_HOST=localhost' >> /www/wwwroot/zongce/server/.env
+echo 'DB_PORT=3306' >> /www/wwwroot/zongce/server/.env
+echo 'DB_USER=root' >> /www/wwwroot/zongce/server/.env
+echo 'DB_PASSWORD=<实际数据库密码>' >> /www/wwwroot/zongce/server/.env
+echo 'DB_NAME=zongce_db' >> /www/wwwroot/zongce/server/.env
+echo 'JWT_SECRET=<与DB_PASSWORD相同>' >> /www/wwwroot/zongce/server/.env
+pm2 restart zongce-server --update-env
+```
+然后退出登录、重新登录即可恢复正常
+
+---
+
+## v0.0.7
+## 2026-03-25 18:56:55
+
+**文件**：`client/src/views/UserManage.vue`、`server/seed-user.js`、`server/run-init.js`、`server/seed-metrics.js`
+**问题**：
+1. 批量导入用户时前端以 multipart/form-data 上传文件，但后端 batchImport 期望接收 JSON 格式 `{ users: [] }`，导致提示「users 数组不能为空」
+2. seed 脚本密码硬编码为空字符串，服务器执行时无法连接 MySQL
+3. seed-user.js 创建的是测试学生账号而非管理员账号
+4. 服务器 .env 密码被 git pull 覆盖为占位符，导致后端数据库连接失败
+5. 刷新页面跳转到个人网站主页（Nginx 缺少 SPA 路由支持）
+**解决**：
+1. 前端改为用 XLSX.js 解析 Excel 后将数据转为 JSON 数组，以 `application/json` 发送
+2. seed 脚本改为读取 `process.env.DB_PASSWORD`
+3. seed-user.js 改为创建 admin 角色管理员账号（学号 admin）
+4. 服务器执行 `git update-index --skip-worktree server/.env`，防止 git pull 覆盖 .env
+5. Nginx 新增 `/project/zongce/` location，配置 `try_files` SPA 刷新支持
+
+---
+
+## v0.0.9
+## 2026-03-25 23:59:29
+
+**文件**：`client/src/views/Home.vue`、`client/src/views/Audit.vue`、`client/src/views/SemesterManage.vue`、`client/src/style.css`、`client/index.html`、`client/public/favicon.svg`
+**改动**：
+1. 管理员首页（admin-home）重制：三列等宽卡片布局，统计卡片放大数字（36px）、彩色标签+进度条，删除最近登录模块，日历和公告列表均用圆角阴影卡片包裹；公告列表 `min-height: 320px` 保证等高
+2. 学期管理（SemesterManage.vue）重制：卡片式列表、左侧彩色状态条、已过期状态标注、统计卡片改为显示已过期数量
+3. 审核管理（Audit.vue）删除「发布公告」按钮和弹窗（功能已移至管理员首页），顶部操作按钮重做为白底描边风格（`hact-btn`），暗色模式自动适配
+4. 全站暗色模式修复：`--bg-subtle` 变量补充到 `style.css`，修复管理员首页暗色下背景显示白色的问题
+5. 管理员首页背景统一为 `var(--bg)`，与其他页面一致
+6. 三列布局加入 `pageFadeUp` 错落动效（banner 0.38s → 左列 0.05s → 中列 0.12s → 右列 0.19s）
+7. 评分标准（standards）折叠区块加入 `<Transition>` 平滑展开/收起动效（max-height + opacity）
+8. 学期管理弹窗加入 `pageFadeUp` 入场动效，overlay 加 backdrop-filter blur
+9. 学期管理暗色模式：状态徽章、统计卡片颜色适配
+9. 浏览器标题改为「大学生综测计算器」，favicon 替换为项目计算器图标（圆形），侧边栏 logo 方形背景改为圆形，品牌名同步更新
+**解决**：界面视觉升级，动效体验提升，暗色模式全面修复
+
+---
+
+## v0.0.10
+## 2026-03-26 14:00:28
+
+**文件**：`client/src/router/index.js`、`client/src/views/Home.vue`、`client/src/views/Login.vue`、`client/vite.config.js`
+**问题**：
+1. 路由改造为嵌套路由后所有页面白屏：嵌套路由要求父组件含 `<router-view>`，但 Home.vue 使用 v-if 内联渲染所有子面板，无 router-view，导致子路由匹配成功但内容无处渲染
+2. 生产环境所有列表加载失败（加载申请列表失败、加载用户列表失败等）：`VITE_API_URL=http://localhost:3000/api` 被 Vite 硬编码进构建产物，服务器端浏览器请求 localhost:3000 无法访问
+3. 切换到管理员首页时无入场动效：`.page-slot` 设置了 `display: contents`，导致 Vue Transition 无法对其应用过渡效果，pageFadeUp 动效也不触发
+**解决**：
+1. 路由回退为扁平结构，每个路径直接 component: Home，通过 `route.meta.panel` 驱动 activeMenu，URL 效果不变（/admin/dashboard、/student/welcome 等分角色路径保留）
+2. `VITE_API_URL` 改为相对路径 `/project/zongce/api`，vite.config.js 添加 proxy 使本地开发也能正确代理到 localhost:3000
+3. `.page-slot` 改为 `display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%`，Transition 正常触发，动效恢复
+
+---

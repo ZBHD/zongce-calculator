@@ -1,0 +1,71 @@
+const OpenAI = require('openai');
+
+const SYSTEM_PROMPT = `你是一个专业的高校综合测评规则解析助手。
+用户会提供一份综测评价办法的文档文本，你需要从中提取所有指标分类和评分规则。
+
+请严格按照以下 JSON 格式输出，不要输出任何其他内容：
+{
+  "categories": [
+    { "name": "一级分类名", "level": 1, "sort_order": 1 },
+    { "name": "二级分类名", "level": 2, "parent_name": "一级分类名", "sort_order": 1 }
+  ],
+  "metrics": [
+    {
+      "category_name": "所属二级分类名（若无二级则填一级分类名）",
+      "name": "指标名称",
+      "description": "简要说明（可为空字符串）",
+      "score_type": "fixed",
+      "score_value": 4,
+      "max_score": 4,
+      "is_deduction": false,
+      "is_one_time": true,
+      "requires_proof": true
+    }
+  ]
+}
+
+score_type 说明：
+- fixed：固定分值，score_value 为具体分数
+- tiered：分档计分，score_value 填最高档分数，description 中说明各档规则
+- formula：公式计算（如课程平均分×50%），score_value 填 0，description 中说明公式
+
+is_deduction：true 表示扣分项，false 表示加分项
+is_one_time：true 表示只能获得一次（如证书类）
+requires_proof：true 表示需要上传证明材料`;
+
+/**
+ * 调用 DeepSeek API 解析文档文本，返回结构化指标数据
+ * @param {string} documentText 文档纯文本
+ * @returns {Promise<{categories: Array, metrics: Array}>}
+ */
+async function parseMetricsFromText(documentText) {
+  if (!process.env.DEEPSEEK_API_KEY) {
+    throw new Error('DEEPSEEK_API_KEY 未配置');
+  }
+
+  const client = new OpenAI({
+    apiKey: process.env.DEEPSEEK_API_KEY,
+    baseURL: 'https://api.deepseek.com',
+  });
+
+  const response = await client.chat.completions.create({
+    model: 'deepseek-chat',
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: `请解析以下综测评价办法文档：\n\n${documentText}` },
+    ],
+    response_format: { type: 'json_object' },
+    temperature: 0.1,
+  });
+
+  const content = response.choices[0].message.content;
+  const parsed = JSON.parse(content);
+
+  if (!parsed.categories || !parsed.metrics) {
+    throw new Error('AI 返回格式不符合预期');
+  }
+
+  return parsed;
+}
+
+module.exports = { parseMetricsFromText };
