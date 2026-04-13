@@ -452,7 +452,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
           </svg>
         </div>
         <div class="brand-text">
-          <span class="brand-zh">大学生综测计算器</span>
+          <span class="brand-zh">综测智评平台</span>
           <span class="brand-en">Zongce Calculator</span>
         </div>
       </div>

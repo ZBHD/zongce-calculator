@@ -12,6 +12,7 @@ ax.interceptors.request.use(cfg => {
   return cfg
 })
 
+// ── 列表状态 ──
 const list = ref([])
 const loading = ref(false)
 const total = ref(0)
@@ -20,13 +21,28 @@ const pageSize = ref(20)
 const keyword = ref('')
 const roleFilter = ref('')
 const classFilter = ref('')
+const gradeFilter = ref('')
+const grades = ref([])
+const activeTab = ref('normal') // 'normal' | 'archived'
 
+// ── 多选 ──
+const selectedIds = ref([])
+
+// ── 统计 ──
+const roleCounts = ref({ student: 0, class_committee: 0, counselor: 0, college_admin: 0 })
+const statStudent = computed(() => roleCounts.value.student)
+const statCommittee = computed(() => roleCounts.value.class_committee)
+const statAdmin = computed(() => roleCounts.value.counselor)
+const statCollegeAdmin = computed(() => roleCounts.value.college_admin)
+
+// ── 单个用户弹窗 ──
 const dialogVisible = ref(false)
 const dialogMode = ref('add')
 const form = ref({ id: null, student_id: '', name: '', password: '', role: 'student', class_name: '', college_id: null })
 const saving = ref(false)
 const colleges = ref([])
 
+// ── 批量导入 ──
 const importVisible = ref(false)
 const importPreview = ref([])
 const importFile = ref(null)
@@ -34,16 +50,25 @@ const importResult = ref(null)
 const importUsers = ref([])
 const importing = ref(false)
 
-const roleCounts = ref({ student: 0, class_committee: 0, counselor: 0, college_admin: 0 })
-const statStudent = computed(() => roleCounts.value.student)
-const statCommittee = computed(() => roleCounts.value.class_committee)
-const statAdmin = computed(() => roleCounts.value.counselor)
-const statCollegeAdmin = computed(() => roleCounts.value.college_admin)
+// ── 批量修改弹窗 ──
+const batchEditVisible = ref(false)
+const batchForm = ref({ role: '', class_name: '' })
+const batchSaving = ref(false)
+
+// ── 辅导员班级设置 ──
+const classDialogVisible = ref(false)
+const classDialogCounselor = ref(null)
+const allCollegeClasses = ref([])
+const allCounselorClasses = ref([])
+const selectedClasses = ref([])
+const classSaving = ref(false)
+
+const ROLE_MAP = { counselor: '辅导员', class_committee: '班委', student: '学生', college_admin: '院学工办', school_admin: '校学工办' }
 
 async function fetchRoleCounts() {
   const roles = ['student', 'class_committee', 'counselor', 'college_admin']
   const results = await Promise.all(roles.map(r =>
-    ax.get('/users', { params: { role: r, page: 1, pageSize: 1 } }).catch(() => ({ data: { total: 0 } }))
+    ax.get('/users', { params: { role: r, page: 1, pageSize: 1, archived: '0' } }).catch(() => ({ data: { total: 0 } }))
   ))
   roleCounts.value = {
     student: results[0].data.total || 0,
@@ -55,12 +80,35 @@ async function fetchRoleCounts() {
 
 async function fetchList() {
   loading.value = true
+  selectedIds.value = []
   try {
-    const res = await ax.get('/users', { params: { keyword: keyword.value, role: roleFilter.value, class_name: classFilter.value, page: page.value, pageSize: pageSize.value } })
+    const res = await ax.get('/users', {
+      params: {
+        keyword: keyword.value,
+        role: roleFilter.value,
+        class_name: classFilter.value,
+        grade: gradeFilter.value,
+        archived: activeTab.value === 'archived' ? '1' : '0',
+        page: page.value,
+        pageSize: pageSize.value,
+      }
+    })
     list.value = res.data.data || []
     total.value = res.data.total || 0
   } catch { ElMessage.error('加载用户列表失败') }
   finally { loading.value = false }
+}
+
+async function fetchGrades() {
+  try {
+    const res = await ax.get('/users', { params: { pageSize: 9999, archived: '0' } })
+    const gradeSet = new Set()
+    ;(res.data.data || []).forEach(u => {
+      const m = u.class_name?.match(/^(\d{4})级/)
+      if (m) gradeSet.add(m[1])
+    })
+    grades.value = [...gradeSet].sort().reverse()
+  } catch {}
 }
 
 async function fetchColleges() {
@@ -70,8 +118,20 @@ async function fetchColleges() {
   } catch {}
 }
 
-onMounted(() => { fetchList(); fetchRoleCounts(); fetchColleges() })
+function switchTab(tab) {
+  activeTab.value = tab
+  page.value = 1
+  fetchList()
+}
 
+function search() {
+  page.value = 1
+  fetchList()
+}
+
+onMounted(() => { fetchList(); fetchRoleCounts(); fetchColleges(); fetchGrades() })
+
+// ── 单个用户 CRUD ──
 function openAdd() {
   form.value = { id: null, student_id: '', name: '', password: '', role: 'student', class_name: '', college_id: null }
   dialogMode.value = 'add'
@@ -99,7 +159,7 @@ async function saveUser() {
       ElMessage.success('保存成功')
     }
     dialogVisible.value = false
-    fetchList(); fetchRoleCounts()
+    fetchList(); fetchRoleCounts(); fetchGrades()
   } catch (e) { ElMessage.error(e.response?.data?.message || '操作失败') }
   finally { saving.value = false }
 }
@@ -113,6 +173,76 @@ async function deleteUser(row) {
   } catch (e) { if (e !== 'cancel') ElMessage.error('删除失败') }
 }
 
+// ── 多选 ──
+function toggleSelect(id) {
+  const idx = selectedIds.value.indexOf(id)
+  if (idx === -1) selectedIds.value.push(id)
+  else selectedIds.value.splice(idx, 1)
+}
+
+function toggleSelectAll() {
+  if (selectedIds.value.length === list.value.length) {
+    selectedIds.value = []
+  } else {
+    selectedIds.value = list.value.map(r => r.id)
+  }
+}
+
+// ── 批量修改 ──
+function openBatchEdit() {
+  batchForm.value = { role: '', class_name: '' }
+  batchEditVisible.value = true
+}
+
+async function doBatchUpdate() {
+  if (!batchForm.value.role && !batchForm.value.class_name) {
+    return ElMessage.warning('至少填写角色或班级之一')
+  }
+  batchSaving.value = true
+  try {
+    const payload = { ids: selectedIds.value }
+    if (batchForm.value.role) payload.role = batchForm.value.role
+    if (batchForm.value.class_name) payload.class_name = batchForm.value.class_name
+    await ax.put('/users/batch-update', payload)
+    ElMessage.success(`已修改 ${selectedIds.value.length} 名用户`)
+    batchEditVisible.value = false
+    selectedIds.value = []
+    fetchList(); fetchRoleCounts(); fetchGrades()
+  } catch (e) { ElMessage.error(e.response?.data?.message || '批量修改失败') }
+  finally { batchSaving.value = false }
+}
+
+// ── 批量归档 ──
+async function doBatchArchive() {
+  try {
+    await ElMessageBox.confirm(
+      `确认将 ${selectedIds.value.length} 名用户归档？归档后可在「已归档用户」标签页中找回。`,
+      '批量归档',
+      { confirmButtonText: '确认归档', cancelButtonText: '取消', type: 'warning' }
+    )
+    await ax.put('/users/batch-archive', { ids: selectedIds.value })
+    ElMessage.success(`已归档 ${selectedIds.value.length} 名用户`)
+    selectedIds.value = []
+    fetchList(); fetchRoleCounts()
+  } catch (e) { if (e !== 'cancel') ElMessage.error('归档失败') }
+}
+
+// ── 批量恢复 ──
+async function doBatchRestore() {
+  try {
+    await ElMessageBox.confirm(
+      `确认恢复 ${selectedIds.value.length} 名用户？`,
+      '批量恢复',
+      { confirmButtonText: '确认恢复', cancelButtonText: '取消', type: 'success' }
+    )
+    await ax.put('/users/batch-restore', { ids: selectedIds.value })
+    ElMessage.success(`已恢复 ${selectedIds.value.length} 名用户`)
+    selectedIds.value = []
+    fetchList(); fetchRoleCounts()
+  } catch (e) { if (e !== 'cancel') ElMessage.error('恢复失败') }
+}
+
+// ── 批量导入 ──
 function handleFileChange(file) {
   importFile.value = file
   importResult.value = null
@@ -141,21 +271,12 @@ async function doImport() {
     const res = await ax.post('/users/batch', { users: importUsers.value })
     importResult.value = res.data
     ElMessage.success('导入完成')
-    fetchList(); fetchRoleCounts()
+    fetchList(); fetchRoleCounts(); fetchGrades()
   } catch (e) { ElMessage.error(e.response?.data?.message || '导入失败') }
   finally { importing.value = false }
 }
 
-const ROLE_MAP = { counselor: '辅导员', class_committee: '班委', student: '学生', college_admin: '院学工办', school_admin: '校学工办' }
-
 // ── 辅导员班级设置 ──
-const classDialogVisible = ref(false)
-const classDialogCounselor = ref(null) // { id, name }
-const allCollegeClasses = ref([])      // 学院内所有班级
-const allCounselorClasses = ref([])    // 所有辅导员已关联的班级 { counselor_id, class_name }
-const selectedClasses = ref([])        // 当前辅导员选中的班级
-const classSaving = ref(false)
-
 async function openClassDialog(row) {
   classDialogCounselor.value = { id: row.id, name: row.name }
   selectedClasses.value = []
@@ -169,7 +290,6 @@ async function openClassDialog(row) {
     ])
     allCollegeClasses.value = classRes.data.data || []
     allCounselorClasses.value = ccRes.data.data || []
-    // 当前辅导员已选的班级
     selectedClasses.value = allCounselorClasses.value
       .filter(c => c.counselor_id === row.id)
       .map(c => c.class_name)
@@ -177,7 +297,6 @@ async function openClassDialog(row) {
 }
 
 function isClassTaken(className) {
-  // 已被其他辅导员占用
   return allCounselorClasses.value.some(
     c => c.class_name === className && c.counselor_id !== classDialogCounselor.value.id
   )
@@ -230,33 +349,74 @@ async function saveClasses() {
     <div class="um-filter">
       <div class="um-search-wrap">
         <svg class="um-search-icon" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="4" stroke="currentColor" stroke-width="1.4"/><path d="M10 10l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-        <input v-model="keyword" class="um-search" placeholder="学号 / 姓名" @keyup.enter="fetchList" />
+        <input v-model="keyword" class="um-search" placeholder="搜索姓名 / 学号" @keyup.enter="search" />
       </div>
-      <select v-model="roleFilter" class="um-select" @change="fetchList">
+      <select v-model="roleFilter" class="um-select" @change="search">
         <option value="">全部角色</option>
         <option value="student">学生</option>
         <option value="class_committee">班委</option>
         <option value="counselor">辅导员</option>
       </select>
-      <input v-model="classFilter" class="um-search" placeholder="班级" @keyup.enter="fetchList" style="width:110px" />
+      <input v-model="classFilter" class="um-search" placeholder="搜索班级" @keyup.enter="search" style="width:120px;padding-left:12px" />
+      <select v-model="gradeFilter" class="um-select" @change="search">
+        <option value="">全部年级</option>
+        <option v-for="g in grades" :key="g" :value="g">{{ g }}级</option>
+      </select>
       <span class="um-filter-count">共 <strong>{{ total }}</strong> 条记录</span>
     </div>
+
+    <!-- Tab 切换 -->
+    <div class="um-tabs">
+      <button class="um-tab" :class="{ active: activeTab === 'normal' }" @click="switchTab('normal')">正常用户</button>
+      <button class="um-tab" :class="{ active: activeTab === 'archived' }" @click="switchTab('archived')">已归档用户</button>
+    </div>
+
+    <!-- 批量操作栏 -->
+    <div v-if="selectedIds.length > 0" class="um-batch-bar">
+      <span class="um-batch-count">已选 <strong>{{ selectedIds.length }}</strong> 人</span>
+      <template v-if="activeTab === 'normal'">
+        <button class="um-btn-secondary" @click="openBatchEdit">批量修改</button>
+        <button class="um-btn-danger" @click="doBatchArchive">批量归档</button>
+      </template>
+      <template v-else>
+        <button class="um-btn-secondary" @click="doBatchRestore">批量恢复</button>
+      </template>
+      <button class="um-btn-ghost" @click="selectedIds = []">取消选择</button>
+    </div>
+
     <div class="um-table-wrap">
       <table class="um-table">
         <thead><tr>
+          <th style="width:36px">
+            <input type="checkbox" class="um-checkbox"
+              :checked="list.length > 0 && selectedIds.length === list.length"
+              :indeterminate="selectedIds.length > 0 && selectedIds.length < list.length"
+              @change="toggleSelectAll" />
+          </th>
           <th style="width:40px">#</th><th>学号</th><th>姓名</th><th>角色</th><th>班级</th><th>创建日期</th><th style="width:100px">操作</th>
         </tr></thead>
         <tbody>
-          <tr v-for="(row, idx) in list" :key="row.id" class="um-row">
+          <tr v-for="(row, idx) in list" :key="row.id" class="um-row" :class="{ selected: selectedIds.includes(row.id) }">
+            <td><input type="checkbox" class="um-checkbox" :checked="selectedIds.includes(row.id)" @change="toggleSelect(row.id)" /></td>
             <td class="um-td-idx">{{ (page-1)*pageSize+idx+1 }}</td>
             <td class="um-td-id">{{ row.student_id }}</td>
             <td class="um-td-name">{{ row.name }}</td>
             <td><span class="um-role" :class="'um-role-'+row.role"><span class="um-role-dot"></span>{{ ROLE_MAP[row.role]||row.role }}</span></td>
             <td class="um-td-muted">{{ row.class_name||"—" }}</td>
             <td class="um-td-muted">{{ row.created_at?row.created_at.slice(0,10):"—" }}</td>
-            <td class="um-td-ops"><button class="um-op" @click="openEdit(row)">编辑</button><span class="um-op-sep">·</span><button v-if="row.role==='counselor'" class="um-op um-op-class" @click="openClassDialog(row)">班级</button><span v-if="row.role==='counselor'" class="um-op-sep">·</span><button class="um-op um-op-del" @click="deleteUser(row)">删除</button></td>
+            <td class="um-td-ops">
+              <template v-if="activeTab === 'normal'">
+                <button class="um-op" @click="openEdit(row)">编辑</button><span class="um-op-sep">·</span>
+                <button v-if="row.role==='counselor'" class="um-op um-op-class" @click="openClassDialog(row)">班级</button>
+                <span v-if="row.role==='counselor'" class="um-op-sep">·</span>
+                <button class="um-op um-op-del" @click="deleteUser(row)">删除</button>
+              </template>
+              <template v-else>
+                <span class="um-archived-tag">已归档</span>
+              </template>
+            </td>
           </tr>
-          <tr v-if="!list.length&&!loading"><td colspan="7" class="um-empty"><div class="um-empty-icon">◎</div><div>暂无用户数据</div></td></tr>
+          <tr v-if="!list.length&&!loading"><td colspan="8" class="um-empty"><div class="um-empty-icon">◎</div><div>{{ activeTab === 'archived' ? '暂无归档用户' : '暂无用户数据' }}</div></td></tr>
         </tbody>
       </table>
       <div v-if="loading" class="um-loading">加载中…</div>
@@ -267,6 +427,8 @@ async function saveClasses() {
       <button class="um-pg-btn" :disabled="page*pageSize>=total" @click="page++;fetchList()">下一页 →</button>
       <span class="um-pg-info">{{ (page-1)*pageSize+1 }}–{{ Math.min(page*pageSize,total) }} / {{ total }}</span>
     </div>
+
+    <!-- 新增/编辑弹窗 -->
     <div v-if="dialogVisible" class="um-mask" @click.self="dialogVisible=false">
       <div class="um-modal">
         <div class="um-modal-head"><div class="um-modal-title">{{ dialogMode==="add"?"新增用户":"编辑用户" }}</div><button class="um-modal-close" @click="dialogVisible=false">×</button></div>
@@ -281,6 +443,33 @@ async function saveClasses() {
         <div class="um-modal-foot"><button class="um-btn-ghost" @click="dialogVisible=false">取消</button><button class="um-btn-primary" :disabled="saving" @click="saveUser">{{ saving?"保存中…":"保存" }}</button></div>
       </div>
     </div>
+
+    <!-- 批量修改弹窗 -->
+    <div v-if="batchEditVisible" class="um-mask" @click.self="batchEditVisible=false">
+      <div class="um-modal">
+        <div class="um-modal-head"><div class="um-modal-title">批量修改 · {{ selectedIds.length }} 名用户</div><button class="um-modal-close" @click="batchEditVisible=false">×</button></div>
+        <div class="um-modal-body">
+          <p class="um-hint">角色和班级均为选填，至少填写一项。</p>
+          <div class="um-field">
+            <label class="um-label">角色（可不填）</label>
+            <select v-model="batchForm.role" class="um-input">
+              <option value="">不修改角色</option>
+              <option value="student">学生</option>
+              <option value="class_committee">班委</option>
+              <option value="counselor">辅导员</option>
+              <option value="college_admin">院学工办</option>
+            </select>
+          </div>
+          <div class="um-field">
+            <label class="um-label">班级（可不填）</label>
+            <input v-model="batchForm.class_name" class="um-input" placeholder="如：2024级计算机1班" />
+          </div>
+        </div>
+        <div class="um-modal-foot"><button class="um-btn-ghost" @click="batchEditVisible=false">取消</button><button class="um-btn-primary" :disabled="batchSaving" @click="doBatchUpdate">{{ batchSaving?"修改中…":"确认修改" }}</button></div>
+      </div>
+    </div>
+
+    <!-- 批量导入弹窗 -->
     <div v-if="importVisible" class="um-mask" @click.self="importVisible=false">
       <div class="um-modal um-modal-lg">
         <div class="um-modal-head"><div class="um-modal-title">批量导入用户</div><button class="um-modal-close" @click="importVisible=false">×</button></div>
@@ -293,6 +482,7 @@ async function saveClasses() {
         <div class="um-modal-foot"><button class="um-btn-ghost" @click="importVisible=false">关闭</button><button class="um-btn-primary" :disabled="importing" @click="doImport">{{ importing?"导入中…":"确认导入" }}</button></div>
       </div>
     </div>
+
     <!-- 辅导员班级设置弹窗 -->
     <div v-if="classDialogVisible" class="um-mask" @click.self="classDialogVisible=false">
       <div class="um-modal um-modal-lg">
@@ -417,4 +607,31 @@ async function saveClasses() {
 .um-class-item:hover:not(.taken) { border-color: var(--text); background: var(--bg-sub); }
 .um-class-item.selected { background: var(--text); color: var(--bg); border-color: var(--text); }
 .um-class-item.taken { color: var(--text-muted); border-color: var(--border); cursor: not-allowed; opacity: 0.5; }
+
+/* ── Tab 切换 ── */
+.um-tabs { display: flex; gap: 0; margin-bottom: 12px; border-bottom: 1px solid var(--border); animation: pageFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.09s both; }
+.um-tab { background: none; border: none; padding: 10px 20px; font-size: 13px; color: var(--text-muted); cursor: pointer; position: relative; letter-spacing: 0.3px; transition: color 0.15s; }
+.um-tab::after { content: ''; position: absolute; bottom: -1px; left: 0; right: 0; height: 2px; background: var(--accent); transform: scaleX(0); transition: transform 0.2s cubic-bezier(0.22,1,0.36,1); }
+.um-tab.active { color: var(--text); font-weight: 600; }
+.um-tab.active::after { transform: scaleX(1); }
+.um-tab:hover:not(.active) { color: var(--text-sub); }
+
+/* ── 批量操作栏 ── */
+.um-batch-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--bg-sub); border: 1px solid var(--border); margin-bottom: 10px; animation: pageFadeUp 0.3s cubic-bezier(0.22,1,0.36,1) both; }
+.um-batch-count { font-size: 13px; color: var(--text); margin-right: 4px; }
+.um-batch-count strong { color: var(--accent); font-weight: 700; }
+
+/* ── 危险按钮 ── */
+.um-btn-danger { background: none; border: 1px solid var(--accent); padding: 8px 16px; font-size: 13px; color: var(--accent); cursor: pointer; transition: all 0.15s; }
+.um-btn-danger:hover { background: var(--accent); color: #fff; }
+
+/* ── 复选框 ── */
+.um-checkbox { width: 14px; height: 14px; cursor: pointer; accent-color: var(--accent); }
+
+/* ── 选中行高亮 ── */
+.um-row.selected td { background: color-mix(in srgb, var(--accent) 6%, var(--bg)); }
+.um-row.selected:hover td { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+
+/* ── 已归档标签 ── */
+.um-archived-tag { font-size: 11px; color: var(--text-muted); letter-spacing: 0.5px; padding: 2px 8px; border: 1px solid var(--border); }
 </style>

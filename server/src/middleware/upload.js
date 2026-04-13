@@ -17,10 +17,10 @@ const upload = multer({
   storage,
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    const allowed = ['.jpg', '.jpeg', '.png', '.pdf', '.heic', '.heif', '.webp'];
+    const allowed = ['.jpg', '.jpeg', '.png', '.pdf', '.heic', '.heif', '.webp', '.docx'];
     const ext = path.extname(file.originalname).toLowerCase();
     if (allowed.includes(ext)) cb(null, true);
-    else cb(new Error('仅支持 JPG/PNG/PDF/HEIC/WebP 格式'));
+    else cb(new Error('仅支持 JPG/PNG/PDF/HEIC/WebP/DOCX 格式'));
   },
 });
 

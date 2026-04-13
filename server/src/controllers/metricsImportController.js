@@ -2,6 +2,7 @@ const fs = require('fs');
 const { extractText } = require('../services/documentParser');
 const { parseMetricsFromText } = require('../services/deepseekService');
 const pool = require('../config/db');
+const { createImportHistory } = require('../services/importHistoryService');
 
 /**
  * POST /api/metrics-import/parse
@@ -13,6 +14,9 @@ async function parse(req, res) {
   }
 
   const filePath = req.file.path;
+  const userId = req.user?.id || null;
+  const collegeId = req.user?.college_id || null;
+
   try {
     const text = await extractText(filePath, req.file.originalname);
     if (!text || text.trim().length < 50) {
@@ -23,6 +27,22 @@ async function parse(req, res) {
 
     if (!result.metrics || result.metrics.length === 0) {
       return res.status(422).json({ success: false, message: '未能从文档中识别出有效指标，请检查文档格式' });
+    }
+
+    // 记录导入历史（pending状态）
+    if (userId) {
+      await createImportHistory({
+        user_id: userId,
+        college_id: collegeId,
+        categories_count: result.categories ? result.categories.length : 0,
+        metrics_count: result.metrics.length,
+        status: 'pending',
+        metadata: {
+          file_name: req.file.originalname,
+          file_size: req.file.size,
+          document_length: text.length
+        }
+      });
     }
 
     return res.json({ success: true, data: result });
@@ -47,6 +67,7 @@ async function parse(req, res) {
  */
 async function confirm(req, res) {
   const { college_id, categories, metrics } = req.body;
+  const userId = req.user?.id || null;
 
   if (!Array.isArray(categories) || !Array.isArray(metrics)) {
     return res.status(400).json({ success: false, message: '数据格式错误' });
@@ -103,12 +124,58 @@ async function confirm(req, res) {
     }
 
     await conn.commit();
+
+    // 更新导入历史记录为完成状态
+    if (userId) {
+      // 这里需要知道刚创建的导入历史的ID，可以通过查询最近pending的记录来获取
+      const [histories] = await conn.query(
+        'SELECT id FROM import_histories WHERE user_id = ? AND status = "pending" ORDER BY created_at DESC LIMIT 1',
+        [userId]
+      );
+
+      if (histories.length > 0) {
+        await conn.query(
+          `UPDATE import_histories SET
+            status = ?,
+            success_metrics = ?,
+            failed_metrics = ?,
+            updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?`,
+          ['completed', metricsCreated, metrics.length - metricsCreated, histories[0].id]
+        );
+      }
+    }
+
     return res.json({
       success: true,
       data: { categoriesCreated: Object.keys(nameToId).length, metricsCreated },
     });
   } catch (err) {
     await conn.rollback();
+
+    // 更新导入历史记录为失败状态
+    if (userId) {
+      try {
+        const [histories] = await conn.query(
+          'SELECT id FROM import_histories WHERE user_id = ? AND status = "pending" ORDER BY created_at DESC LIMIT 1',
+          [userId]
+        );
+
+        if (histories.length > 0) {
+          await conn.query(
+            `UPDATE import_histories SET
+              status = ?,
+              error_message = ?,
+              updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?`,
+            ['failed', err.message, histories[0].id]
+          );
+        }
+      } catch (updateErr) {
+        console.error('Failed to update import history status:', updateErr);
+      }
+    }
+
     console.error('[metricsImport] confirm error:', err);
     return res.status(500).json({ success: false, message: '导入失败，请重试' });
   } finally {

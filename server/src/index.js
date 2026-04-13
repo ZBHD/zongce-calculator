@@ -18,6 +18,8 @@ const reportRouter = require('./routes/report');
 const collegesRouter = require('./routes/colleges');
 const counselorClassesRouter = require('./routes/counselorClasses');
 const workflowRouter = require('./routes/workflow');
+const metricsImportRouter = require('./routes/metricsImport');
+const importHistoryRouter = require('./routes/importHistory');
 const path = require('path');
 
 const app = express();
@@ -69,6 +71,8 @@ app.use('/api/report', reportRouter);
 app.use('/api/colleges', collegesRouter);
 app.use('/api/counselor-classes', counselorClassesRouter);
 app.use('/api/workflow', workflowRouter);
+app.use('/api/metrics-import', metricsImportRouter);
+app.use('/api/import-histories', importHistoryRouter);
 // /uploads 需要登录后才能访问，防止未授权直接下载附件
 const { requireAuth } = require('./middleware/auth');
 app.use('/uploads', requireAuth, express.static(path.join(__dirname, '../uploads')));
