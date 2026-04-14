@@ -121,6 +121,20 @@ async function load() {
             map[app.metric_id] = app.id
             if (app.status === 'pending') ids.add(app.metric_id)
             if (app.status === 'approved') approvedIds.add(app.metric_id)
+            // 恢复 formState
+            if (formState.value[app.metric_id]) {
+              // 恢复 formula 类型的 avgInput
+              if (app.extra_data?.course_avg != null) {
+                formState.value[app.metric_id].avgInput = String(app.extra_data.course_avg)
+              }
+              // 恢复 fixed 类型的 checked 和附件
+              if (app.status === 'pending') {
+                formState.value[app.metric_id].checked = true
+                if (app.attachment_urls?.length) {
+                  formState.value[app.metric_id].uploadUrls = app.attachment_urls
+                }
+              }
+            }
           }
         }
         submittedApps.value = map

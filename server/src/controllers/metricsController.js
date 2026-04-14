@@ -1,32 +1,23 @@
 const pool = require('../config/db');
 
-// GET /api/metrics - 获取所有指标（含分类树）- 优化版本
+// GET /api/metrics - 获取所有指标（含分类树）
 async function listWithCategories(req, res) {
   try {
-    // 使用JOIN一次性获取所有数据，避免N+1查询问题
-    const [results] = await pool.query(`
-      SELECT
-        mc.*,
-        m.id as metric_id,
-        m.name as metric_name,
-        m.score_value,
-        m.score_type,
-        m.is_deduction,
-        m.is_one_time,
-        m.requires_proof,
-        m.sort_order as metric_sort_order,
-        m.is_active as metric_active,
-        u.username as created_by_username
-      FROM metric_categories mc
-      LEFT JOIN metrics m ON m.category_id = mc.id AND m.is_active = 1
-      LEFT JOIN users u ON u.id = m.created_by
-      WHERE mc.level IN (1, 2)
-      ORDER BY mc.level, mc.sort_order, mc.id, m.sort_order
-    `);
-
-    // 在内存中构建树结构
-    const tree = buildMetricTree(results);
-    res.json({ success: true, data: tree });
+    const [cats] = await pool.query('SELECT * FROM metric_categories ORDER BY level, sort_order');
+    const [metrics] = await pool.query('SELECT * FROM metrics WHERE is_active = 1 ORDER BY sort_order');
+    // 构建树结构
+    const l1 = cats.filter(c => c.level === 1).map(c => ({
+      ...c,
+      children: cats.filter(c2 => c2.parent_id === c.id).map(c2 => {
+        const l2Metrics = metrics.filter(m => m.category_id === c2.id);
+        return {
+          ...c2,
+          metrics: l2Metrics,
+          children: l2Metrics,  // MetricsManage.vue 用 children 访问指标
+        };
+      }),
+    }));
+    res.json({ success: true, data: l1 });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -218,7 +209,10 @@ async function get(req, res) {
 // POST /api/metrics - 创建指标（管理员）
 async function create(req, res) {
   try {
-    const { category_id, name, description, score_type, score_value, score_config, max_score, is_deduction, is_one_time, requires_proof, sort_order } = req.body;
+    // 前端可能传 parent_id（对应 category_id）或 score（对应 score_value）
+    const category_id = req.body.category_id || req.body.parent_id || null;
+    const score_value = req.body.score_value ?? req.body.score ?? null;
+    const { name, description, score_type, score_config, max_score, is_deduction, is_one_time, requires_proof, sort_order } = req.body;
     const userId = req.user?.id || null;
 
     const [result] = await pool.query(
@@ -244,6 +238,12 @@ async function update(req, res) {
     const values = [];
     const allowed = ['name','description','score_type','score_value','max_score','is_deduction','is_one_time','requires_proof','sort_order','is_active'];
     const userId = req.user?.id || null;
+
+    // 前端传 score 映射到 score_value
+    if (req.body.score !== undefined && req.body.score_value === undefined) {
+      fields.push('score_value = ?');
+      values.push(req.body.score);
+    }
 
     for (const key of allowed) {
       if (req.body[key] !== undefined) {
@@ -299,77 +299,6 @@ async function remove(req, res) {
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
-}
-
-// 辅助函数：构建指标树结构
-function buildMetricTree(results) {
-  const map = new Map();
-  const roots = [];
-
-  // 首先将所有节点放入map
-  results.forEach(row => {
-    const node = {
-      ...row,
-      children: []
-    };
-    map.set(row.id || row.metric_id, node);
-  });
-
-  // 构建树结构
-  results.forEach(row => {
-    const node = map.get(row.id || row.metric_id);
-
-    if (row.level === 1 || !row.parent_id) {
-      // 一级分类
-      if (row.metric_id) {
-        node.children.push({
-          id: row.metric_id,
-          name: row.metric_name,
-          score_value: row.score_value,
-          score_type: row.score_type,
-          is_deduction: Boolean(row.is_deduction),
-          is_one_time: Boolean(row.is_one_time),
-          requires_proof: Boolean(row.requires_proof),
-          sort_order: row.metric_sort_order,
-          is_active: Boolean(row.metric_active),
-          children: [],
-          created_at: row.created_at
-        });
-      }
-    } else {
-      // 二级分类的子指标
-      const parentNode = map.get(row.parent_id);
-      if (parentNode && parentNode.children) {
-        if (row.metric_id) {
-          parentNode.children.push({
-            id: row.metric_id,
-            name: row.metric_name,
-            score_value: row.score_value,
-            score_type: row.score_type,
-            is_deduction: Boolean(row.is_deduction),
-            is_one_time: Boolean(row.is_one_time),
-            requires_proof: Boolean(row.requires_proof),
-            sort_order: row.metric_sort_order,
-            is_active: Boolean(row.metric_active),
-            children: [],
-            created_at: row.created_at
-          });
-        }
-      }
-    }
-  });
-
-  // 收集一级分类
-  results.forEach(row => {
-    if (row.level === 1) {
-      const node = map.get(row.id);
-      if (node && (!node.children || node.children.length === 0)) {
-        roots.push(node);
-      }
-    }
-  });
-
-  return roots;
 }
 
 // 辅助函数：记录批量操作审计日志

@@ -88,9 +88,11 @@ onMounted(async () => {
         }
         for (const m of l2.metrics) {
           if (m.score_type === 'formula') {
-            formState.value[m.id] = { checked: true, avgInput: '', uploadUrls: [], uploading: false }
+            formState.value[m.id] = { checked: true, avgInput: '', expanded: false, uploadUrls: [], uploading: false }
+          } else if (m.score_type === 'tiered') {
+            formState.value[m.id] = { checked: false, expanded: false, selectedKey: null, uploadUrls: [], uploading: false }
           } else {
-            formState.value[m.id] = { checked: false, count: 1, uploadUrls: [], uploading: false }
+            formState.value[m.id] = { checked: false, count: 1, expanded: false, selectedKey: null, uploadUrls: [], uploading: false }
           }
         }
       }
@@ -131,6 +133,16 @@ onMounted(async () => {
       }
       for (const mid of ids) {
         if (formState.value[mid]) formState.value[mid].checked = true
+        // 恢复 formula 类型的 avgInput（从 extra_data.course_avg 取回）
+        const pendingApp = appsRes.value.data.data.find(a => a.metric_id === mid && a.status === 'pending')
+        if (pendingApp?.extra_data?.course_avg != null && formState.value[mid]) {
+          formState.value[mid].avgInput = String(pendingApp.extra_data.course_avg)
+        }
+        // 恢复 tiered 类型的 selectedKey
+        if (pendingApp?.extra_data?.tiered_key && formState.value[mid]) {
+          formState.value[mid].selectedKey = pendingApp.extra_data.tiered_key
+          formState.value[mid].checked = true
+        }
         // 恢复 grouped multiSelect 的 selectedIds
         for (const l1 of data.data)
           for (const l2 of l1.children) {
@@ -212,6 +224,29 @@ function selectGroupItem(l2, metricId) {
   } else {
     s.selectedId = s.selectedId === metricId ? null : metricId
   }
+}
+
+function toggleExpand(m) {
+  const s = formState.value[m.id]
+  if (!s) return
+  s.expanded = !s.expanded
+}
+
+function parseTieredOptions(m) {
+  try {
+    // 数据库中存储在 score_config 字段
+    const opts = JSON.parse(m.score_config || m.tiered_options || '[]')
+    return Array.isArray(opts) ? opts : []
+  } catch {
+    return []
+  }
+}
+
+function selectTieredKey(m, key) {
+  if (approvedMetricIds.value.has(m.id)) return
+  const s = formState.value[m.id]
+  if (!s) return
+  s.selectedKey = s.selectedKey === key ? null : key
 }
 
 async function handleUpload(metricId, file) {
@@ -367,6 +402,22 @@ async function handleSubmit() {
               score_claimed: parseFloat((avg * 0.5).toFixed(2)),
               attachment_urls: s.uploadUrls,
               extra_data: { course_avg: avg },
+            })
+          } else if (m.score_type === 'tiered') {
+            if (!s.selectedKey) continue
+            if (approvedMetricIds.value.has(m.id)) continue  // 已审核通过跳过
+            if (submittedMetricIds.value.has(m.id)) continue  // 已提交待审核跳过
+            const opt = parseTieredOptions(m).find(o => o.key === s.selectedKey)
+            if (!opt) continue
+            if (m.requires_proof && s.uploadUrls.length === 0) {
+              ElMessage.warning(`「${m.name}」需要上传证明材料`)
+              return
+            }
+            selected.push({
+              metric_id: m.id,
+              score_claimed: parseFloat(opt.score),
+              attachment_urls: s.uploadUrls,
+              extra_data: { tiered_key: s.selectedKey, tiered_label: opt.label, score: parseFloat(opt.score) },
             })
           } else {
             if (!s.checked) continue
