@@ -1,33 +1,69 @@
 const pool = require('../config/db');
 
-// GET /api/metrics - 获取所有指标（含分类树）
+// 构建学院过滤条件：通用指标 + 本学院指标（school_admin 看全部）
+function buildCollegeFilter(collegeId, role) {
+  if (role === 'school_admin') return { sql: '', params: [] };
+  if (collegeId) return { sql: ' AND (m.college_id IS NULL OR m.college_id = ?)', params: [collegeId] };
+  return { sql: ' AND m.college_id IS NULL', params: [] };
+}
+
+// 批量操作权限校验：college_admin 只能操作本学院指标
+async function checkBatchPermission(pool, ids, role, collegeId) {
+  if (role === 'school_admin') return { ok: true };
+  if (role !== 'college_admin' || !collegeId) return { ok: true }; // 非管理员或无学院信息，放行（由中间件控制）
+
+  const [owned] = await pool.query(
+    'SELECT id FROM metrics WHERE id IN (?) AND college_id = ?',
+    [ids, collegeId]
+  );
+  const ownedIds = new Set(owned.map(r => r.id));
+  const forbidden = ids.filter(id => !ownedIds.has(id));
+  if (forbidden.length > 0) {
+    return { ok: false, forbidden };
+  }
+  return { ok: true };
+}
+
+// GET /api/metrics - 获取指标（含分类树，按学院过滤）
 async function listWithCategories(req, res) {
   try {
+    const collegeId = req.user?.college_id || null;
+    const role = req.user?.role || '';
+    const filter = buildCollegeFilter(collegeId, role);
+
     const [cats] = await pool.query('SELECT * FROM metric_categories ORDER BY level, sort_order');
-    const [metrics] = await pool.query('SELECT * FROM metrics WHERE is_active = 1 ORDER BY sort_order');
-    // 构建树结构
-    const l1 = cats.filter(c => c.level === 1).map(c => ({
-      ...c,
-      children: cats.filter(c2 => c2.parent_id === c.id).map(c2 => {
-        const l2Metrics = metrics.filter(m => m.category_id === c2.id);
-        return {
-          ...c2,
-          metrics: l2Metrics,
-          children: l2Metrics,  // MetricsManage.vue 用 children 访问指标
-        };
-      }),
-    }));
+    const [metrics] = await pool.query(
+      `SELECT m.* FROM metrics m WHERE m.is_active = 1${filter.sql} ORDER BY m.sort_order`,
+      filter.params
+    );
+    // 构建树结构，只保留有指标的分类
+    const catIdsWithMetrics = new Set(metrics.map(m => m.category_id));
+    const l1 = cats.filter(c => c.level === 1).map(c => {
+      const l2List = cats.filter(c2 => c2.parent_id === c.id && catIdsWithMetrics.has(c2.id));
+      return {
+        ...c,
+        children: l2List.map(c2 => {
+          const l2Metrics = metrics.filter(m => m.category_id === c2.id);
+          return { ...c2, metrics: l2Metrics, children: l2Metrics };
+        }),
+      };
+    }).filter(l1 => l1.children.length > 0);
+
     res.json({ success: true, data: l1 });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
 }
 
-// GET /api/metrics/simple-list - 获取简单的指标列表（用于批量操作）
+// GET /api/metrics/simple-list - 获取指标列表（按学院过滤）
 async function simpleList(req, res) {
   try {
+    const collegeId = req.user?.college_id || null;
+    const role = req.user?.role || '';
+    const filter = buildCollegeFilter(collegeId, role);
     const [rows] = await pool.query(
-      'SELECT id, name, category_id, score_type, score_value, is_active, created_at FROM metrics WHERE is_active = 1 ORDER BY sort_order'
+      `SELECT m.id, m.name, m.category_id, m.score_type, m.score_value, m.is_active, m.created_at FROM metrics m WHERE m.is_active = 1${filter.sql} ORDER BY m.sort_order`,
+      filter.params
     );
     res.json({ success: true, data: rows });
   } catch (e) {
@@ -39,10 +75,18 @@ async function simpleList(req, res) {
 async function batchUpdate(req, res) {
   try {
     const { ids, updates } = req.body;
-    const userId = req.user?.id || null; // 从认证中间件获取用户ID
+    const userId = req.user?.id || null;
+    const role = req.user?.role || '';
+    const collegeId = req.user?.college_id || null;
 
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ success: false, message: '缺少ID数组' });
+    }
+
+    // college_admin 权限校验
+    const permCheck = await checkBatchPermission(pool, ids, role, collegeId);
+    if (!permCheck.ok) {
+      return res.status(403).json({ success: false, message: `无权操作 ${permCheck.forbidden.length} 条非本学院指标` });
     }
 
     if (Object.keys(updates).length === 0) {
@@ -105,18 +149,23 @@ async function batchDelete(req, res) {
   try {
     const { ids } = req.body;
     const userId = req.user?.id || null;
+    const role = req.user?.role || '';
+    const collegeId = req.user?.college_id || null;
 
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ success: false, message: '缺少ID数组' });
     }
 
-    // 执行软删除
+    const permCheck = await checkBatchPermission(pool, ids, role, collegeId);
+    if (!permCheck.ok) {
+      return res.status(403).json({ success: false, message: `无权操作 ${permCheck.forbidden.length} 条非本学院指标` });
+    }
+
     const [result] = await pool.query(
       'UPDATE metrics SET is_active = 0, deleted_at = CURRENT_TIMESTAMP WHERE id IN (?) AND is_active = 1',
       [ids]
     );
 
-    // 记录审计日志
     if (userId) {
       await logBatchOperation('BATCH_DELETE', ids, {}, userId);
     }
@@ -138,9 +187,16 @@ async function batchEnable(req, res) {
   try {
     const { ids } = req.body;
     const userId = req.user?.id || null;
+    const role = req.user?.role || '';
+    const collegeId = req.user?.college_id || null;
 
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ success: false, message: '缺少ID数组' });
+    }
+
+    const permCheck = await checkBatchPermission(pool, ids, role, collegeId);
+    if (!permCheck.ok) {
+      return res.status(403).json({ success: false, message: `无权操作 ${permCheck.forbidden.length} 条非本学院指标` });
     }
 
     const [result] = await pool.query(
@@ -169,9 +225,16 @@ async function batchDisable(req, res) {
   try {
     const { ids } = req.body;
     const userId = req.user?.id || null;
+    const role = req.user?.role || '';
+    const collegeId = req.user?.college_id || null;
 
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ success: false, message: '缺少ID数组' });
+    }
+
+    const permCheck = await checkBatchPermission(pool, ids, role, collegeId);
+    if (!permCheck.ok) {
+      return res.status(403).json({ success: false, message: `无权操作 ${permCheck.forbidden.length} 条非本学院指标` });
     }
 
     const [result] = await pool.query(
@@ -214,15 +277,24 @@ async function create(req, res) {
     const score_value = req.body.score_value ?? req.body.score ?? null;
     const { name, description, score_type, score_config, max_score, is_deduction, is_one_time, requires_proof, sort_order } = req.body;
     const userId = req.user?.id || null;
+    const role = req.user?.role || '';
+
+    // college_id 处理：school_admin 可创建通用指标（NULL）或指定学院；college_admin 只能创建本学院指标
+    let metricCollegeId = null;
+    if (role === 'school_admin') {
+      metricCollegeId = req.body.college_id || null; // 允许指定或留空（通用）
+    } else {
+      metricCollegeId = req.user?.college_id || null; // college_admin 自动归属本学院
+    }
 
     const [result] = await pool.query(
-      'INSERT INTO metrics (category_id, name, description, score_type, score_value, score_config, max_score, is_deduction, is_one_time, requires_proof, sort_order, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-      [category_id, name, description, score_type, score_value, score_config ? JSON.stringify(score_config) : null, max_score, is_deduction||0, is_one_time||0, requires_proof!==undefined?requires_proof:1, sort_order||0, userId]
+      'INSERT INTO metrics (college_id, category_id, name, description, score_type, score_value, score_config, max_score, is_deduction, is_one_time, requires_proof, sort_order, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [metricCollegeId, category_id, name, description, score_type, score_value, score_config ? JSON.stringify(score_config) : null, max_score, is_deduction||0, is_one_time||0, requires_proof!==undefined?requires_proof:1, sort_order||0, userId]
     );
 
     // 记录审计日志
     if (userId) {
-      await logAuditEvent('INSERT', 'metrics', result.insertId, null, req.body, userId);
+      await logAuditEvent('INSERT', 'metrics', result.insertId, null, { ...req.body, college_id: metricCollegeId }, userId);
     }
 
     res.status(201).json({ success: true, data: { id: result.insertId } });
@@ -234,10 +306,24 @@ async function create(req, res) {
 // PUT /api/metrics/:id
 async function update(req, res) {
   try {
+    const role = req.user?.role || '';
+    const collegeId = req.user?.college_id || null;
+    const userId = req.user?.id || null;
+
+    // 先获取指标数据检查权限
+    const [oldData] = await pool.query('SELECT * FROM metrics WHERE id = ?', [req.params.id]);
+    if (!oldData.length) {
+      return res.status(404).json({ success: false, message: '指标不存在' });
+    }
+
+    // college_admin 只能操作本学院的指标（通用指标 college_id=NULL 只能由 school_admin 操作）
+    if (role === 'college_admin' && oldData[0].college_id !== collegeId) {
+      return res.status(403).json({ success: false, message: '无权操作该指标' });
+    }
+
     const fields = [];
     const values = [];
     const allowed = ['name','description','score_type','score_value','max_score','is_deduction','is_one_time','requires_proof','sort_order','is_active'];
-    const userId = req.user?.id || null;
 
     // 前端传 score 映射到 score_value
     if (req.body.score !== undefined && req.body.score_value === undefined) {
@@ -255,24 +341,14 @@ async function update(req, res) {
       fields.push('score_config = ?');
       values.push(JSON.stringify(req.body.score_config));
     }
-    if (req.body.created_by !== undefined) {
-      fields.push('created_by = ?');
-      values.push(userId);
-    }
 
     if (!fields.length) return res.status(400).json({ success: false, message: '无更新字段' });
 
     values.push(req.params.id);
-
-    // 先获取旧数据用于审计
-    const [oldData] = await pool.query('SELECT * FROM metrics WHERE id = ?', [req.params.id]);
-
     await pool.query(`UPDATE metrics SET ${fields.join(', ')} WHERE id = ?`, values);
 
     // 记录审计日志
-    if (userId && oldData.length > 0) {
-      await logAuditEvent('UPDATE', 'metrics', req.params.id, oldData[0], req.body, userId);
-    }
+    await logAuditEvent('UPDATE', 'metrics', req.params.id, oldData[0], req.body, userId);
 
     res.json({ success: true });
   } catch (e) {
@@ -283,17 +359,25 @@ async function update(req, res) {
 // DELETE /api/metrics/:id（软删除：设 is_active=0）
 async function remove(req, res) {
   try {
+    const role = req.user?.role || '';
+    const collegeId = req.user?.college_id || null;
     const userId = req.user?.id || null;
 
-    // 先获取旧数据用于审计
+    // 先获取旧数据用于审计和权限校验
     const [oldData] = await pool.query('SELECT * FROM metrics WHERE id = ? AND is_active = 1', [req.params.id]);
+    if (!oldData.length) {
+      return res.status(404).json({ success: false, message: '指标不存在' });
+    }
+
+    // college_admin 只能删除本学院的指标
+    if (role === 'college_admin' && oldData[0].college_id !== collegeId) {
+      return res.status(403).json({ success: false, message: '无权删除该指标' });
+    }
 
     await pool.query('UPDATE metrics SET is_active = 0, deleted_at = CURRENT_TIMESTAMP WHERE id = ?', [req.params.id]);
 
     // 记录审计日志
-    if (userId && oldData.length > 0) {
-      await logAuditEvent('DELETE', 'metrics', req.params.id, oldData[0], null, userId);
-    }
+    await logAuditEvent('DELETE', 'metrics', req.params.id, oldData[0], null, userId);
 
     res.json({ success: true });
   } catch (e) {

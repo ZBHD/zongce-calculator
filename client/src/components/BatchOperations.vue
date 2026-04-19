@@ -220,6 +220,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import axios from 'axios'
+const API = import.meta.env.VITE_API_URL || '/api'
 
 const props = defineProps({
   selectedIds: {
@@ -284,7 +285,7 @@ const handleBatchUpdate = async () => {
 
   loading.value.batchUpdate = true
   try {
-    const response = await axios.post('/api/metrics/batch-update', {
+    const response = await axios.post(`${API}/metrics/batch-update`, {
       ids: props.selectedIds,
       updates
     })
@@ -307,7 +308,7 @@ const handleBatchEnable = async () => {
 
   loading.value.batchEnable = true
   try {
-    const response = await axios.post('/api/metrics/batch-enable', {
+    const response = await axios.post(`${API}/metrics/batch-enable`, {
       ids: props.selectedIds
     })
 
@@ -327,7 +328,7 @@ const handleBatchDisable = async () => {
 
   loading.value.batchDisable = true
   try {
-    const response = await axios.post('/api/metrics/batch-disable', {
+    const response = await axios.post(`${API}/metrics/batch-disable`, {
       ids: props.selectedIds
     })
 
@@ -347,7 +348,7 @@ const handleBatchDelete = async () => {
 
   loading.value.batchDelete = true
   try {
-    const response = await axios.post('/api/metrics/batch-delete', {
+    const response = await axios.post(`${API}/metrics/batch-delete`, {
       ids: props.selectedIds
     })
 
@@ -387,7 +388,7 @@ const clearUpdateForm = () => {
 // 加载导入历史
 const loadImportHistories = async (page = 1) => {
   try {
-    const response = await axios.get('/api/import-histories', {
+    const response = await axios.get(`${API}/import-histories`, {
       params: {
         page,
         limit: limit.value
@@ -403,7 +404,7 @@ const loadImportHistories = async (page = 1) => {
 // 加载统计数据
 const loadStatistics = async () => {
   try {
-    const response = await axios.get('/api/import-histories/statistics')
+    const response = await axios.get(`${API}/import-histories/statistics`)
     statistics.value = response.data.data
   } catch (error) {
     console.error('加载统计数据失败:', error)

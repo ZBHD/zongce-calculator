@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 const user = JSON.parse(localStorage.getItem('user') || '{}')
-const token = localStorage.getItem('token')
+const token = () => localStorage.getItem('token')
 
 const myApps = ref([])
 const loading = ref(false)
@@ -51,7 +51,7 @@ async function submitAppeal() {
       user_id: user.id,
       reason: `【${appealType.value}】${appealReason.value.trim()}`,
       attachment_urls: [],
-    }, { headers: { Authorization: `Bearer ${token}` } })
+    }, { headers: { Authorization: `Bearer ${token()}` } })
     ElMessage.success('申诉已提交，等待复核')
     appealVisible.value = false
     await loadApps()
@@ -67,7 +67,7 @@ async function loadApps() {
   loading.value = true
   try {
     const semRes = await axios.get(`${API}/semesters/active`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token()}` },
     }).catch(() => ({ data: {} }))
     const _semId = semRes.data?.data?.id
     semId.value = _semId ?? null
@@ -75,7 +75,7 @@ async function loadApps() {
       ? `${API}/applications?user_id=${user.id}&semester_id=${_semId}`
       : `${API}/applications?user_id=${user.id}`
     const { data } = await axios.get(url, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token()}` },
     })
     myApps.value = data.data
   } catch {
@@ -94,7 +94,7 @@ async function revokeApp(app) {
   revoking.value = app.id
   try {
     await axios.delete(`${API}/applications/${app.id}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token()}` },
     })
     ElMessage.success('已撤回申请')
     await loadApps()
@@ -112,7 +112,7 @@ async function openTimeline(app) {
   timelineLoading.value = true
   try {
     const { data } = await axios.get(`${API}/applications/${app.id}/logs`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token()}` },
     })
     timelineLogs.value = data.data || []
   } catch {
@@ -128,7 +128,7 @@ async function downloadPDF() {
   try {
     const res = await axios.get(
       `${API}/export/report/${user.id}/${semId.value}`,
-      { headers: { Authorization: `Bearer ${token}` }, responseType: 'blob' }
+      { headers: { Authorization: `Bearer ${token()}` }, responseType: 'blob' }
     )
     const url = URL.createObjectURL(res.data)
     const a = document.createElement('a')

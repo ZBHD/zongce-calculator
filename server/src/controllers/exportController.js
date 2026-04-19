@@ -462,13 +462,16 @@ async function exportCounselorPackage(req, res) {
     archive.pipe(res);
 
     for (const className of classes) {
+      const gradeMatch = className.match(/(\d{4})/);
+      const grade = gradeMatch ? `${gradeMatch[1]}级` : '其他年级';
+      const prefix = `${grade}/${className}`;
       try {
         const buf = await buildRankingBuffer(semesterId, className);
-        archive.append(buf, { name: `${className}/${className}_综测排名.xlsx` });
+        archive.append(buf, { name: `${prefix}/${className}_综测排名.xlsx` });
       } catch {}
       try {
         const buf = await buildAcademicBuffer(semesterId, className);
-        archive.append(buf, { name: `${className}/${className}_学习成绩排名.xlsx` });
+        archive.append(buf, { name: `${prefix}/${className}_学习成绩排名.xlsx` });
       } catch {}
       const classAttach = attachRows.filter(r => r.class_name === className);
       for (const row of classAttach) {
@@ -480,7 +483,7 @@ async function exportCounselorPackage(req, res) {
           const fpath = path.resolve(UPLOADS_DIR, fname);
           if (!fpath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) continue;
           if (!fs.existsSync(fpath)) continue;
-          archive.file(fpath, { name: `${className}/佐证材料/${row.student_id}-${row.student_name}/${row.metric_name}/${fname}` });
+          archive.file(fpath, { name: `${prefix}/佐证材料/${row.student_id}-${row.student_name}/${row.metric_name}/${fname}` });
         }
       }
     }
@@ -616,7 +619,34 @@ async function exportCounselorClassPackage(req, res) {
 async function exportRanking(req, res) {
   try {
     const { semesterId } = req.params;
-    const className = req.query.class_name || (req.user.role === 'class_committee' ? req.user.class_name : '');
+    const { class_name } = req.query;
+    const role = req.user.role;
+
+    let className = '';
+    if (role === 'class_committee') {
+      className = req.user.class_name;
+    } else if (role === 'counselor') {
+      if (!class_name) return res.status(400).json({ success: false, message: '缺少 class_name 参数' });
+      // 验证班级在辅导员管辖范围内
+      const [[cc]] = await pool.query(
+        'SELECT id FROM counselor_classes WHERE counselor_id=? AND class_name=?',
+        [req.user.id, class_name]
+      );
+      if (!cc) return res.status(403).json({ success: false, message: '该班级不在你的管辖范围内' });
+      className = class_name;
+    } else if (role === 'college_admin') {
+      if (!class_name) return res.status(400).json({ success: false, message: '缺少 class_name 参数' });
+      // 验证班级属于本学院
+      const [[check]] = await pool.query(
+        'SELECT id FROM users WHERE class_name=? AND college_id=(SELECT college_id FROM users WHERE id=?) LIMIT 1',
+        [class_name, req.user.id]
+      );
+      if (!check) return res.status(403).json({ success: false, message: '该班级不属于本学院' });
+      className = class_name;
+    } else {
+      className = class_name || '';
+    }
+
     const buf = await buildRankingBuffer(semesterId, className);
     const [semRows] = await pool.query('SELECT name FROM semesters WHERE id=?', [semesterId]);
     const semName = semRows.length ? semRows[0].name : `学期${semesterId}`;
@@ -633,7 +663,32 @@ async function exportRanking(req, res) {
 async function exportAcademic(req, res) {
   try {
     const { semesterId } = req.params;
-    const className = req.query.class_name || (req.user.role === 'class_committee' ? req.user.class_name : '');
+    const { class_name } = req.query;
+    const role = req.user.role;
+
+    let className = '';
+    if (role === 'class_committee') {
+      className = req.user.class_name;
+    } else if (role === 'counselor') {
+      if (!class_name) return res.status(400).json({ success: false, message: '缺少 class_name 参数' });
+      const [[cc]] = await pool.query(
+        'SELECT id FROM counselor_classes WHERE counselor_id=? AND class_name=?',
+        [req.user.id, class_name]
+      );
+      if (!cc) return res.status(403).json({ success: false, message: '该班级不在你的管辖范围内' });
+      className = class_name;
+    } else if (role === 'college_admin') {
+      if (!class_name) return res.status(400).json({ success: false, message: '缺少 class_name 参数' });
+      const [[check]] = await pool.query(
+        'SELECT id FROM users WHERE class_name=? AND college_id=(SELECT college_id FROM users WHERE id=?) LIMIT 1',
+        [class_name, req.user.id]
+      );
+      if (!check) return res.status(403).json({ success: false, message: '该班级不属于本学院' });
+      className = class_name;
+    } else {
+      className = class_name || '';
+    }
+
     const buf = await buildAcademicBuffer(semesterId, className);
     const [semRows] = await pool.query('SELECT name FROM semesters WHERE id=?', [semesterId]);
     const semName = semRows.length ? semRows[0].name : `学期${semesterId}`;

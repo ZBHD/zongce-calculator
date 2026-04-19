@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
@@ -28,6 +28,22 @@ const importStep = ref('upload') // 'upload' | 'parsing' | 'preview'
 const importFile = ref(null)
 const importParsed = ref({ categories: [], metrics: [] })
 const importConfirming = ref(false)
+const selectedCategory = ref(null) // 预览时选中的分类名
+
+// 根据选中分类过滤指标列表
+const filteredMetrics = computed(() => {
+  if (!selectedCategory.value) return importParsed.value.metrics || []
+  return (importParsed.value.metrics || []).filter(m => m.category_name === selectedCategory.value)
+})
+
+// 按 level 分组分类（用于左侧树）
+const groupedCategories = computed(() => {
+  const cats = importParsed.value.categories || []
+  return {
+    level1: cats.filter(c => c.level === 1),
+    level2: cats.filter(c => c.level === 2),
+  }
+})
 
 function openImportDialog() {
   importStep.value = 'upload'
@@ -76,13 +92,29 @@ async function confirmImport() {
   }
 }
 
+function handleDrop(e) {
+  const file = e.dataTransfer?.files?.[0]
+  if (file && /\.(docx|pdf)$/i.test(file.name)) {
+    importFile.value = file
+  } else {
+    ElMessage.warning('仅支持 .docx 或 .pdf 文件')
+  }
+}
+
+const LEVEL_LABELS = { national: '国家级', provincial: '省级', city: '市级', school: '校级', college: '院级' }
+function levelLabel(key) {
+  return LEVEL_LABELS[key] || key
+}
+
 async function fetchTree() {
   loading.value = true
   try {
     const res = await ax.get('/metrics')
     tree.value = res.data.data || res.data || []
-  } catch { ElMessage.error('加载指标失败') }
-  finally { loading.value = false }
+  } catch (e) {
+    console.error('[metrics] fetchTree error:', e)
+    ElMessage.error('加载指标失败：' + (e.response?.data?.message || e.message))
+  } finally { loading.value = false }
 }
 
 onMounted(fetchTree)
@@ -272,453 +304,454 @@ function flatParentOptions(nodes, depth = 0) {
         </div>
       </div>
     </div>
-  </div>
-</template>
 
-<template>
-  <div class="page">
-    <div class="page-head">
-      <div class="page-title">指标管理</div>
-      <div class="head-actions">
-        <button class="btn-primary" @click="openAdd()">+ 新增顶级指标</button>
-        <button
-          v-if="userRole === 'college_admin' || userRole === 'school_admin'"
-          class="btn-ai-import"
-          @click="openImportDialog"
-        >
-          <span class="ai-icon"></span>
-          AI 智能导入
-        </button>
+    <!-- AI 智能导入弹窗 -->
+    <div v-if="importDialogVisible" class="modal-mask" @click.self="importDialogVisible = false">
+      <div class="modal modal-lg">
+        <div class="modal-head">
+          <span>AI 智能导入</span>
+          <div class="step-bar">
+            <span :class="['step-dot', { active: importStep === 'upload', done: importStep !== 'upload' }]">1</span>
+            <span class="step-line" :class="{ done: importStep !== 'upload' }"></span>
+            <span :class="['step-dot', { active: importStep === 'parsing', done: importStep === 'preview' }]">2</span>
+            <span class="step-line" :class="{ done: importStep === 'preview' }"></span>
+            <span :class="['step-dot', { active: importStep === 'preview' }]">3</span>
+          </div>
+        </div>
+
+        <!-- 步骤 1：上传 -->
+        <div v-if="importStep === 'upload'" class="modal-body">
+          <div class="upload-zone" @click="$refs.aiFileInput.click()" @dragover.prevent @drop.prevent="handleDrop">
+            <div class="upload-icon">+</div>
+            <div class="upload-text">点击或拖拽文件到此处</div>
+            <div class="upload-hint">支持 .docx / .pdf 格式</div>
+            <input ref="aiFileInput" type="file" accept=".docx,.pdf" style="display:none" @change="handleFileChange" />
+          </div>
+          <div v-if="importFile" class="file-info">
+            <span class="file-name">{{ importFile.name }}</span>
+            <span class="file-size">{{ (importFile.size / 1024).toFixed(1) }} KB</span>
+            <button class="file-remove" @click="importFile = null">&times;</button>
+          </div>
+        </div>
+
+        <!-- 步骤 2：解析中 -->
+        <div v-else-if="importStep === 'parsing'" class="modal-body parsing-body">
+          <div class="parsing-spinner"></div>
+          <div class="parsing-text">AI 正在解析文档，请稍候…</div>
+          <div class="parsing-hint">通常需要 10-30 秒</div>
+        </div>
+
+        <!-- 步骤 3：预览确认（左右分栏）-->
+        <div v-else-if="importStep === 'preview'" class="modal-body preview-body">
+          <div class="import-preview">
+            <!-- 左侧：分类树 -->
+            <div class="preview-sidebar">
+              <div class="sidebar-title">识别到的分类</div>
+              <div
+                class="sidebar-item"
+                :class="{ active: !selectedCategory }"
+                @click="selectedCategory = null"
+              >
+                全部分类
+                <span class="sidebar-count">{{ (importParsed.metrics || []).length }}</span>
+              </div>
+              <div v-for="c1 in groupedCategories.level1" :key="c1.name">
+                <div
+                  class="sidebar-item level-1"
+                  :class="{ active: selectedCategory === c1.name }"
+                  @click="selectedCategory = c1.name"
+                >
+                  {{ c1.name }}
+                </div>
+                <div
+                  v-for="c2 in groupedCategories.level2.filter(c => c.parent_name === c1.name)"
+                  :key="c2.name"
+                  class="sidebar-item level-2"
+                  :class="{ active: selectedCategory === c2.name }"
+                  @click="selectedCategory = c2.name"
+                >
+                  {{ c2.name }}
+                </div>
+              </div>
+            </div>
+
+            <!-- 右侧：指标表格 -->
+            <div class="preview-main">
+              <div class="main-header">
+                <span>指标列表</span>
+                <span class="main-count">共 {{ filteredMetrics.length }} 条</span>
+              </div>
+              <div v-if="!filteredMetrics.length" class="empty-hint">该分类下暂无指标</div>
+              <div v-for="(m, idx) in filteredMetrics" :key="idx" class="metric-card">
+                <div class="metric-head">
+                  <span class="metric-name">{{ m.name }}</span>
+                  <span class="metric-type" :class="m.score_type">{{ m.score_type }}</span>
+                  <span v-if="m.is_deduction" class="metric-tag tag-deduct">扣分</span>
+                  <span v-if="m.is_one_time" class="metric-tag tag-once">仅一次</span>
+                </div>
+                <div class="metric-detail">
+                  <span class="detail-score" :class="{ deduct: m.is_deduction }">
+                    {{ m.is_deduction ? '' : '+' }}{{ m.score_value }}分
+                  </span>
+                  <span v-if="m.max_score" class="detail-max">上限 {{ m.max_score }}分</span>
+                </div>
+                <!-- 分档详情 -->
+                <div v-if="m.score_type === 'tiered' && m.score_config" class="tiered-detail">
+                  <div v-for="(tiers, level) in m.score_config" :key="level" class="tiered-row">
+                    <span class="tiered-level">{{ levelLabel(level) }}：</span>
+                    <span v-for="(val, rank) in tiers" :key="rank" class="tiered-item">
+                      {{ rank }} {{ val }}分
+                    </span>
+                  </div>
+                </div>
+                <div v-if="m.description" class="metric-desc">{{ m.description }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部按钮 -->
+        <div class="modal-foot">
+          <button class="btn-secondary" @click="importDialogVisible = false">取消</button>
+          <button v-if="importStep === 'upload'" class="btn-primary" :disabled="!importFile" @click="startParse">
+            开始解析
+          </button>
+          <button v-if="importStep === 'preview'" class="btn-primary" :disabled="importConfirming" @click="confirmImport">
+            {{ importConfirming ? '导入中…' : '确认导入' }}
+          </button>
+        </div>
       </div>
     </div>
-
-    <!-- AI 导入对话框 -->
-    <el-dialog v-model="importDialogVisible" title="AI 智能识别导入指标" width="720px" :close-on-click-modal="false" destroy-on-close>
-      <!-- Step: upload -->
-      <div v-if="importStep === 'upload'" class="import-upload">
-        <div class="upload-zone">
-          <input type="file" accept=".docx,.pdf" @change="handleFileChange" class="file-input" />
-          <p v-if="importFile" class="file-name">已选择：{{ importFile.name }}</p>
-        </div>
-        <p class="import-hint">上传综测评价办法文档（.docx 或 .pdf），AI 将自动识别指标结构并生成评分规则。</p>
-      </div>
-
-      <!-- Step: parsing -->
-      <div v-if="importStep === 'parsing'" class="import-parsing">
-        <el-icon class="is-loading ai-spinner"><Loading /></el-icon>
-        <h3>AI 正在深度解析文档</h3>
-        <p>智能算法正在分析文档结构和评分规则，请稍候...</p>
-        <div class="progress-bar">
-          <div class="progress-fill"></div>
-        </div>
-      </div>
-
-      <!-- Step: preview -->
-      <div v-if="importStep === 'preview'" class="import-preview">
-        <div class="preview-summary">
-          <div class="summary-stats">
-            <span class="stat-card">
-              <span class="stat-number">{{ importParsed.categories.length }}</span>
-              <span class="stat-label">个分类</span>
-            </span>
-            <span class="stat-divider"></span>
-            <span class="stat-card">
-              <span class="stat-number">{{ importParsed.metrics.length }}</span>
-              <span class="stat-label">条指标</span>
-            </span>
-          </div>
-          <p class="preview-note">请仔细核对识别结果，确认无误后点击导入。如需修改可直接在表格中编辑。</p>
-        </div>
-        <div class="metrics-table">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>分类</th>
-                <th>指标名称</th>
-                <th>类型</th>
-                <th>分值</th>
-                <th>上限</th>
-                <th>扣分项</th>
-                <th>一次性</th>
-                <th>证明材料</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="metric in importParsed.metrics" :key="metric.id || metric.name" class="metric-row">
-                <td class="category-cell">{{ metric.category_name }}</td>
-                <td class="name-cell">{{ metric.name }}</td>
-                <td class="type-cell">
-                  <span class="badge" :class="'badge-' + metric.score_type">
-                    {{ metric.score_type === 'fixed' ? '固定分' : metric.score_type === 'tiered' ? '分档' : '公式' }}
-                  </span>
-                </td>
-                <td class="score-cell">{{ metric.score_value }}</td>
-                <td class="max-score-cell">{{ metric.max_score }}</td>
-                <td class="deduction-cell">{{ metric.is_deduction ? '是' : '否' }}</td>
-                <td class="one-time-cell">{{ metric.is_one_time ? '是' : '否' }}</td>
-                <td class="proof-cell">{{ metric.requires_proof ? '需要' : '无需' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <template #footer>
-        <el-button @click="importDialogVisible = false">取消</el-button>
-        <el-button v-if="importStep === 'upload'" type="primary" @click="startParse" :disabled="!importFile" class="btn-glow">
-          开始智能解析
-        </el-button>
-        <el-button v-if="importStep === 'preview'" type="success" @click="confirmImport" :loading="importConfirming" class="btn-glow">
-          确认导入指标
-        </el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <style scoped>
-.page { padding: 40px 48px; background: var(--bg, #FAFAF8); min-height: 100vh; }
-.page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 28px; }
-.page-title { font-family: 'Noto Serif SC', serif; font-size: 22px; font-weight: 700; color: var(--text, #1A1A1A); }
-.btn-primary { background: var(--accent, #C8392B); color: #fff; border: none; padding: 8px 18px; font-size: 13px; cursor: pointer; letter-spacing: 0.5px; transition: opacity 0.15s; }
-.btn-primary:hover { opacity: 0.88; }
-.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-secondary { background: none; border: 1px solid var(--border, #E0DED8); padding: 8px 16px; font-size: 13px; color: var(--text-sub, #444); cursor: pointer; transition: all 0.15s; }
-.btn-secondary:hover { border-color: var(--text, #1A1A1A); color: var(--text, #1A1A1A); }
-.tree-wrap { border: 1px solid var(--border, #E0DED8); }
-.empty { padding: 40px; text-align: center; color: var(--text-muted, #888); font-size: 13px; }
-.loading-hint { padding: 40px; text-align: center; color: var(--text-muted, #888); font-size: 13px; }
-.l1-block { border-bottom: 1px solid var(--border, #E0DED8); }
-.l1-block:last-child { border-bottom: none; }
-.tree-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; transition: background 0.12s; }
-.tree-row:hover { background: var(--bg-hover, #F0EFEC); }
-.l1-row { background: var(--bg-sub, #F4F3F0); font-weight: 600; }
-.l2-row { padding-left: 32px; }
-.l3-row { padding-left: 56px; background: #FAFAF8; }
-.row-left { display: flex; align-items: center; gap: 8px; cursor: pointer; flex: 1; }
-.expand-icon { font-size: 12px; color: var(--text-muted, #888); width: 14px; }
-.node-name { font-size: 13px; color: var(--text, #1A1A1A); }
-.node-score { font-size: 11px; color: var(--accent, #C8392B); background: #fde8e6; padding: 1px 6px; }
-.node-type { font-size: 10px; color: var(--text-muted, #888); background: var(--bg-sub, #F4F3F0); padding: 1px 6px; letter-spacing: 0.5px; }
-.row-ops { display: flex; gap: 4px; }
-.op-btn { background: none; border: none; font-size: 12px; color: var(--text-muted, #888); cursor: pointer; padding: 2px 6px; transition: color 0.15s; }
-.op-btn:hover { color: var(--text, #1A1A1A); }
-.op-btn.danger:hover { color: var(--accent, #C8392B); }
-.l2-list { border-top: 1px solid var(--border, #E0DED8); }
-.l3-list { border-top: 1px solid #ECEAE4; }
-.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 500; display: flex; align-items: center; justify-content: center; }
-.modal { background: var(--bg, #FAFAF8); width: 500px; max-height: 90vh; overflow-y: auto; border: 1px solid var(--border, #E0DED8); }
-.modal-head { padding: 20px 24px 0; font-family: 'Noto Serif SC', serif; font-size: 16px; font-weight: 700; color: var(--text, #1A1A1A); }
-.modal-body { padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
-.modal-foot { padding: 0 24px 20px; display: flex; gap: 10px; justify-content: flex-end; }
-.form-row { display: flex; flex-direction: column; gap: 5px; }
-.form-row label { font-size: 11px; color: var(--text-muted, #888); letter-spacing: 0.5px; }
-.form-input { padding: 8px 10px; border: 1px solid var(--border, #E0DED8); font-size: 13px; color: var(--text, #1A1A1A); background: var(--bg, #FAFAF8); outline: none; }
-.form-input:focus { border-color: var(--text, #1A1A1A); }
-.form-select { padding: 8px 10px; border: 1px solid var(--border, #E0DED8); font-size: 13px; color: var(--text, #1A1A1A); background: var(--bg, #FAFAF8); outline: none; cursor: pointer; }
-.form-textarea { padding: 8px 10px; border: 1px solid var(--border, #E0DED8); font-size: 12px; color: var(--text, #1A1A1A); background: var(--bg, #FAFAF8); outline: none; resize: vertical; font-family: monospace; }
-.form-textarea:focus { border-color: var(--text, #1A1A1A); }
-
-@keyframes pageFadeUp {
-  from { opacity: 0; transform: translateY(14px); }
-  to   { opacity: 1; transform: translateY(0); }
+/* 加宽弹窗（预览步骤需要更多空间） */
+.modal-lg {
+  width: 920px;
+  max-width: 95vw;
 }
 
-/* AI Import Styles */
-.btn-ai-import {
-  background: linear-gradient(135deg, #1a237e 0%, #3949ab 100%);
-  color: #ffd700;
-  border: none;
-  padding: 10px 22px;
-  font-size: 14px;
+/* 步骤指示器 */
+.step-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.step-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bg-sub);
+  border: 2px solid var(--border);
+  color: var(--text-3);
+  font-size: 12px;
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+.step-dot.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.step-dot.done {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+.step-line {
+  width: 32px;
+  height: 2px;
+  background: var(--border);
+  transition: background 0.2s;
+}
+.step-line.done {
+  background: var(--green);
+}
+
+/* 文件上传区 */
+.upload-zone {
+  border: 2px dashed var(--border);
+  border-radius: 10px;
+  padding: 48px 24px;
+  text-align: center;
   cursor: pointer;
-  position: relative;
-  overflow: hidden;
+  transition: border-color 0.15s, background 0.15s;
+}
+.upload-zone:hover {
+  border-color: var(--accent);
+  background: rgba(200, 57, 43, 0.04);
+}
+.upload-icon {
+  font-size: 36px;
+  color: var(--text-3);
+  margin-bottom: 12px;
+  line-height: 1;
+}
+.upload-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-1);
+  margin-bottom: 6px;
+}
+.upload-hint {
+  font-size: 13px;
+  color: var(--text-3);
+}
+.file-info {
   display: flex;
   align-items: center;
   gap: 8px;
-  letter-spacing: 0.5px;
-  transition: all 0.3s cubic-bezier(0.22,1,0.36,1);
-  box-shadow: 0 4px 12px rgba(26, 35, 126, 0.3);
+  margin-top: 12px;
+  padding: 8px 12px;
+  background: var(--bg-sub);
+  border-radius: 6px;
+  font-size: 13px;
 }
-
-.btn-ai-import::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -100%;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(255,215,0,0.2), transparent);
-  transition: left 0.5s;
-}
-
-.btn-ai-import:hover::before {
-  left: 100%;
-}
-
-.btn-ai-import:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(26, 35, 126, 0.4);
-}
-
-.ai-icon {
-  width: 16px;
-  height: 16px;
-  border: 2px solid currentColor;
-  border-radius: 50%;
-  position: relative;
-  background: radial-gradient(circle at 30% 30%, currentColor 20%, transparent 20%);
-}
-
-.ai-icon::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 6px;
-  height: 6px;
-  background: currentColor;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-}
-
-.head-actions {
-  display: flex;
-  gap: 12px;
-}
-
-/* Import Dialog Styles */
-.import-upload .upload-zone {
-  border: 2px dashed #3949ab;
-  border-radius: 12px;
-  padding: 40px 20px;
-  text-align: center;
-  margin-bottom: 20px;
-  background: linear-gradient(135deg, #f8f9ff 0%, #ffffff 100%);
-  transition: all 0.3s ease;
-}
-
-.import-upload .upload-zone:hover {
-  border-color: #1a237e;
-  background: linear-gradient(135deg, #f0f2ff 0%, #ffffff 100%);
-}
-
-.file-input {
-  display: block;
-  margin: 0 auto 16px;
-  padding: 12px 20px;
-  background: linear-gradient(135deg, #1a237e 0%, #3949ab 100%);
-  color: #ffd700;
-  border: none;
-  border-radius: 8px;
-  font-size: 14px;
-  cursor: pointer;
-  transition: all 0.3s ease;
-}
-
-.file-input:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(26, 35, 126, 0.4);
-}
-
-.import-hint {
-  color: #546e7a;
-  font-size: 14px;
-  line-height: 1.6;
-  margin: 0;
-  padding: 0 20px;
-}
-
 .file-name {
-  font-size: 13px;
-  color: #1a237e;
-  margin-top: 8px;
+  color: var(--text-1);
   font-weight: 500;
+  flex: 1;
 }
+.file-size {
+  color: var(--text-3);
+}
+.file-remove {
+  background: none;
+  border: none;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0 4px;
+}
+.file-remove:hover { color: var(--accent); }
 
-.import-parsing {
+/* 解析中 */
+.parsing-body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 24px;
-  padding: 60px 20px;
-  text-align: center;
+  padding: 56px 24px;
+  gap: 16px;
 }
-
-.ai-spinner {
-  font-size: 48px;
-  color: #1a237e;
-  animation: spin 1.2s linear infinite;
+.parsing-spinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
 }
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.import-parsing h3 {
-  font-family: 'Playfair Display', serif;
-  font-size: 20px;
-  color: #1a237e;
-  margin: 0;
+@keyframes spin { to { transform: rotate(360deg); } }
+.parsing-text {
+  font-size: 15px;
   font-weight: 600;
+  color: var(--text-1);
+}
+.parsing-hint {
+  font-size: 13px;
+  color: var(--text-3);
 }
 
-.import-parsing p {
-  color: #546e7a;
-  font-size: 14px;
-  margin: 0;
+/* 预览：左右分栏 */
+.preview-body {
+  padding: 0;
+  max-height: 70vh;
+  overflow: hidden;
+}
+.import-preview {
+  display: flex;
+  height: 70vh;
+  max-height: 70vh;
 }
 
-.progress-bar {
+/* 左侧分类树 */
+.preview-sidebar {
   width: 200px;
-  height: 4px;
-  background: #e8eaf6;
-  border-radius: 2px;
-  overflow: hidden;
-  position: relative;
-}
-
-.progress-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #1a237e, #ffd700, #1a237e);
-  background-size: 200% 100%;
-  animation: progressWave 2s ease-in-out infinite;
-  border-radius: 2px;
-}
-
-@keyframes progressWave {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-.import-preview .preview-summary {
-  padding: 20px;
-  background: linear-gradient(135deg, #f8f9ff 0%, #ffffff 100%);
-  border-radius: 12px;
-  margin-bottom: 24px;
-  border: 1px solid #e8eaf6;
-}
-
-.summary-stats {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  margin-bottom: 16px;
-}
-
-.stat-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-.stat-number {
-  font-size: 28px;
-  font-weight: 700;
-  color: #1a237e;
-  font-family: 'Playfair Display', serif;
-}
-
-.stat-label {
-  font-size: 12px;
-  color: #546e7a;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.stat-divider {
-  width: 1px;
-  height: 30px;
-  background: #e8eaf6;
-}
-
-.preview-note {
-  color: #546e7a;
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 0;
-}
-
-.metrics-table {
-  max-height: 400px;
+  min-width: 200px;
+  border-right: 1px solid var(--border);
   overflow-y: auto;
-  border: 1px solid #e8eaf6;
-  border-radius: 8px;
+  padding: 12px 0;
 }
-
-.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  background: white;
-}
-
-.data-table th {
-  background: linear-gradient(135deg, #f8f9ff 0%, #ffffff 100%);
-  padding: 16px 12px;
-  text-align: left;
+.sidebar-title {
+  font-size: 12px;
   font-weight: 600;
-  color: #1a237e;
-  font-size: 13px;
-  border-bottom: 2px solid #e8eaf6;
-  position: sticky;
-  top: 0;
-  z-index: 10;
-}
-
-.data-table td {
-  padding: 12px;
-  border-bottom: 1px solid #f0f0f0;
-  font-size: 13px;
-  color: #424242;
-}
-
-.metric-row:hover {
-  background: linear-gradient(135deg, #f8f9ff 0%, #ffffff 100%);
-}
-
-.category-cell {
-  font-weight: 500;
-  color: #1a237e;
-}
-
-.badge {
-  padding: 4px 10px;
-  border-radius: 12px;
-  font-size: 11px;
-  font-weight: 600;
+  color: var(--text-3);
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.05em;
+  padding: 0 14px 8px;
+}
+.sidebar-item {
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--text-1);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: background 0.1s;
+  border-left: 3px solid transparent;
+}
+.sidebar-item:hover { background: var(--bg-hover); }
+.sidebar-item.active {
+  background: rgba(200, 57, 43, 0.08);
+  border-left-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sidebar-item.level-1 {
+  font-weight: 600;
+  font-size: 13px;
+}
+.sidebar-item.level-2 {
+  padding-left: 26px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.sidebar-count {
+  font-size: 11px;
+  background: var(--bg-sub);
+  padding: 1px 6px;
+  border-radius: 10px;
+  color: var(--text-3);
 }
 
-.badge-fixed { background: #e8eaf6; color: #1a237e; }
-.badge-tiered { background: #fff8e1; color: #f57f17; }
-.badge-formula { background: #e0f2f1; color: #00695c; }
-
-.btn-glow {
-  position: relative;
-  overflow: hidden;
+/* 右侧指标表格 */
+.preview-main {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+.main-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.main-count {
+  color: var(--text-3);
+  font-weight: 400;
+  font-size: 12px;
+}
+.empty-hint {
+  text-align: center;
+  color: var(--text-3);
+  padding: 40px;
+  font-size: 14px;
+}
+.metric-card {
+  background: var(--bg-sub);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  transition: box-shadow 0.15s;
+}
+.metric-card:hover {
+  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}
+.metric-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.metric-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1);
+  flex: 1;
+}
+.metric-type {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-weight: 600;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+.metric-type.tiered {
+  background: rgba(200, 57, 43, 0.1);
+  border-color: rgba(200, 57, 43, 0.25);
+  color: var(--accent);
+}
+.metric-type.formula {
+  background: rgba(46, 125, 82, 0.1);
+  border-color: rgba(46, 125, 82, 0.25);
+  color: var(--green);
+}
+.metric-tag {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+.tag-deduct {
+  background: rgba(200, 57, 43, 0.08);
+  color: var(--accent);
+}
+.tag-once {
+  background: rgba(100, 100, 100, 0.08);
+  color: var(--text-2);
+}
+.metric-detail {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.detail-score {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--green);
+}
+.detail-score.deduct {
+  color: var(--accent);
+}
+.detail-max {
+  font-size: 12px;
+  color: var(--text-3);
 }
 
-.btn-glow::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: -100%;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
-  transition: left 0.5s;
+/* 分档展开面板 */
+.tiered-detail {
+  margin-top: 6px;
+  padding: 8px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
 }
-
-.btn-glow:hover::after {
-  left: 100%;
+.tiered-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 4px;
+  align-items: center;
 }
-
-.page-head { animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both; }
-.tree-wrap  { animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.08s both; }
-.import-dialog { animation: pageFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.1s both; }
+.tiered-row:last-child { margin-bottom: 0; }
+.tiered-level {
+  font-weight: 600;
+  color: var(--text-2);
+  min-width: 40px;
+}
+.tiered-item {
+  color: var(--text-1);
+  padding: 1px 0;
+}
+.metric-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.5;
+}
 </style>

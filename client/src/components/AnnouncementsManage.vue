@@ -102,165 +102,398 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
 </script>
 
 <template>
-  <div class="page-head ann-manage">
-    <div class="am-header">
-      <h2 class="am-title">公告管理</h2>
-      <button class="am-add-btn" @click="showForm = !showForm">{{ showForm ? '收起' : '＋ 发布公告' }}</button>
+  <div class="am-page">
+    <!-- 页面头部 -->
+    <div class="am-head">
+      <div class="am-head-left">
+        <div class="am-eyebrow">ANNOUNCEMENTS</div>
+        <h1 class="am-title">公告管理</h1>
+      </div>
+      <button class="am-add-btn" @click="showForm = !showForm">
+        <span class="am-add-icon">{{ showForm ? '−' : '+' }}</span>
+        {{ showForm ? '收起' : '发布公告' }}
+      </button>
     </div>
 
-    <div class="am-form main-block" v-if="showForm">
-      <input class="am-input" v-model="form.title" placeholder="标题" />
-      <textarea class="am-textarea" v-model="form.content" placeholder="内容" rows="3"></textarea>
-
-      <div class="am-field-group">
-        <label class="am-field-label">优先级</label>
-        <div class="am-tag-row">
-          <button
-            class="am-tag"
-            :class="{ active: form.priority === 'normal' }"
-            @click="form.priority = 'normal'"
-            type="button"
-          >普通</button>
-          <button
-            class="am-tag am-tag-urgent"
-            :class="{ active: form.priority === 'urgent' }"
-            @click="form.priority = 'urgent'"
-            type="button"
-          >紧急</button>
-        </div>
-      </div>
-
-      <div class="am-field-group">
-        <label class="am-field-label">目标角色 <span class="am-field-hint">可多选</span></label>
-        <div class="am-tag-row">
-          <button
-            v-for="opt in announcementTargetOptions"
-            :key="opt.value"
-            class="am-tag"
-            :class="{ active: isRoleSelected(opt.value) }"
-            @click="toggleRole(opt.value)"
-            type="button"
-          >{{ opt.label }}</button>
-        </div>
-      </div>
-
-      <div class="am-field-group" v-if="!lockAnnouncementClass">
-        <label class="am-field-label">目标班级 <span class="am-field-hint">可多选，不选则全部</span></label>
-        <div class="am-tag-row am-tag-wrap">
-          <button
-            v-for="cls in classList"
-            :key="cls"
-            class="am-tag am-tag-sm"
-            :class="{ active: form.target_classes.includes(cls) }"
-            @click="toggleClass(cls)"
-            type="button"
-          >{{ cls }}</button>
-          <span v-if="!classList.length" class="am-field-hint">暂无班级数据</span>
-        </div>
-      </div>
-      <div class="am-field-group" v-else>
-        <label class="am-field-label">目标班级</label>
-        <div class="am-tag-row">
-          <span class="am-tag active" style="cursor:default">本班（固定）</span>
-        </div>
-      </div>
-
-      <div class="am-grid two-cols">
-        <div class="am-field-group">
-          <label class="am-field-label">生效时间</label>
-          <input class="am-input" v-model="form.starts_at" type="datetime-local" />
-        </div>
-        <div class="am-field-group">
-          <label class="am-field-label">过期时间</label>
-          <input class="am-input" v-model="form.expires_at" type="datetime-local" />
-        </div>
-      </div>
-
-      <div class="am-form-actions">
-        <button class="am-save-btn" @click="save" :disabled="saving">{{ saving ? '发布中…' : '发布' }}</button>
-        <button class="am-cancel-btn" @click="showForm = false; form = emptyForm()">取消</button>
-      </div>
-    </div>
-
-    <div class="am-list main-block">
-      <div v-for="ann in list" :key="ann.id" class="am-row">
-        <div class="am-row-left">
-          <span class="am-badge" :class="ann.priority === 'urgent' ? 'badge-urgent' : 'badge-normal'">
-            {{ ann.priority === 'urgent' ? '紧急' : '普通' }}
-          </span>
-          <div class="am-row-copy">
-            <span class="am-ann-title">{{ ann.title }}</span>
-            <p class="am-summary">{{ ann.content }}</p>
-            <span class="am-meta">
-              <template v-if="ann.creator_name">发布者：{{ ann.creator_name }}</template>
-              <template v-if="ann.target_role && ann.target_role !== 'all'"> · {{ formatTargetRoles(ann.target_role) }}</template>
-              <template v-if="ann.target_class"> · {{ formatTargetClasses(ann.target_class) }}</template>
-              <template v-if="ann.expires_at"> · 至 {{ ann.expires_at.slice(0, 10) }}</template>
-            </span>
+    <!-- 发布表单 -->
+    <Transition name="am-form">
+      <div class="am-form" v-if="showForm">
+        <div class="am-form-section">
+          <div class="am-field">
+            <label class="am-label">公告标题 <span class="am-req">*</span></label>
+            <input class="am-input" v-model="form.title" placeholder="请输入公告标题" />
+          </div>
+          <div class="am-field">
+            <label class="am-label">公告内容 <span class="am-req">*</span></label>
+            <textarea class="am-textarea" v-model="form.content" placeholder="请输入公告内容…" rows="4"></textarea>
           </div>
         </div>
-        <div class="am-row-right">
-          <span class="am-date">{{ ann.created_at?.slice(0, 10) }}</span>
-          <button class="am-del-btn" @click="remove(ann.id)">删除</button>
+
+        <div class="am-form-row">
+          <div class="am-field">
+            <label class="am-label">优先级</label>
+            <div class="am-tag-group">
+              <button
+                class="am-tag"
+                :class="{ active: form.priority === 'normal' }"
+                @click="form.priority = 'normal'"
+                type="button"
+              >普通</button>
+              <button
+                class="am-tag am-tag-urgent"
+                :class="{ active: form.priority === 'urgent' }"
+                @click="form.priority = 'urgent'"
+                type="button"
+              >紧急</button>
+            </div>
+          </div>
+
+          <div class="am-field">
+            <label class="am-label">目标角色 <span class="am-hint">可多选</span></label>
+            <div class="am-tag-group am-tag-wrap">
+              <button
+                v-for="opt in announcementTargetOptions"
+                :key="opt.value"
+                class="am-tag"
+                :class="{ active: isRoleSelected(opt.value) }"
+                @click="toggleRole(opt.value)"
+                type="button"
+              >{{ opt.label }}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="am-field" v-if="!lockAnnouncementClass">
+          <label class="am-label">目标班级 <span class="am-hint">可多选，不选则全部</span></label>
+          <div class="am-tag-group am-tag-wrap">
+            <button
+              v-for="cls in classList"
+              :key="cls"
+              class="am-tag am-tag-sm"
+              :class="{ active: form.target_classes.includes(cls) }"
+              @click="toggleClass(cls)"
+              type="button"
+            >{{ cls }}</button>
+            <span v-if="!classList.length" class="am-empty-hint">暂无班级数据</span>
+          </div>
+        </div>
+        <div class="am-field" v-else>
+          <label class="am-label">目标班级</label>
+          <div class="am-tag-group">
+            <span class="am-tag active" style="cursor:default">本班（固定）</span>
+          </div>
+        </div>
+
+        <div class="am-form-row two-cols">
+          <div class="am-field">
+            <label class="am-label">生效时间</label>
+            <input class="am-input" v-model="form.starts_at" type="datetime-local" />
+          </div>
+          <div class="am-field">
+            <label class="am-label">过期时间</label>
+            <input class="am-input" v-model="form.expires_at" type="datetime-local" />
+          </div>
+        </div>
+
+        <div class="am-form-actions">
+          <button class="am-btn am-btn-ghost" @click="showForm = false; form = emptyForm()">取消</button>
+          <button class="am-btn am-btn-primary" @click="save" :disabled="saving">{{ saving ? '发布中…' : '发布公告' }}</button>
         </div>
       </div>
-      <div v-if="!list.length" class="am-empty">暂无公告</div>
+    </Transition>
+
+    <!-- 公告列表 -->
+    <div class="am-list">
+      <div v-if="!list.length" class="am-empty">
+        <span class="am-empty-icon">◐</span>
+        <span>暂无公告记录</span>
+      </div>
+      <div
+        v-else
+        v-for="(ann, i) in list"
+        :key="ann.id"
+        class="am-item"
+        :class="{ 'am-item-urgent': ann.priority === 'urgent' }"
+        :style="{ animationDelay: (0.05 + i * 0.05) + 's' }"
+      >
+        <div class="am-item-bar" :style="{ background: ann.priority === 'urgent' ? '#C8392B' : '#9CA3AF' }"></div>
+        <div class="am-item-body">
+          <div class="am-item-top">
+            <span class="am-badge" :class="ann.priority === 'urgent' ? 'am-badge-urgent' : 'am-badge-normal'">
+              {{ ann.priority === 'urgent' ? '紧急' : '普通' }}
+            </span>
+            <span class="am-item-title">{{ ann.title }}</span>
+            <span class="am-item-date">{{ ann.created_at?.slice(0, 10) }}</span>
+            <button class="am-del-btn" @click="remove(ann.id)">删除</button>
+          </div>
+          <p class="am-item-content">{{ ann.content }}</p>
+          <div class="am-item-meta">
+            <span v-if="ann.creator_name">发布者：{{ ann.creator_name }}</span>
+            <span v-if="ann.target_role && ann.target_role !== 'all'"> · {{ formatTargetRoles(ann.target_role) }}</span>
+            <span v-if="ann.target_class"> · {{ formatTargetClasses(ann.target_class) }}</span>
+            <span v-if="ann.expires_at"> · 至 {{ ann.expires_at.slice(0, 10) }}</span>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-@keyframes pageFadeUp { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: translateY(0) } }
-.ann-manage { animation: pageFadeUp 0.38s cubic-bezier(.22,1,.36,1) both; padding: 32px }
-.am-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px }
-.am-title { font-size: 22px; font-weight: 700; color: var(--text-1) }
-.am-add-btn { padding: 8px 18px; background: #C8392B; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-size: 14px }
-.main-block { animation: pageFadeUp 0.42s cubic-bezier(.22,1,.36,1) .08s both }
-
-.am-form { display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 16px }
-.am-field-group { display: flex; flex-direction: column; gap: 6px }
-.am-field-label { font-size: 12px; color: var(--text-3); font-weight: 500 }
-.am-field-hint { font-size: 11px; color: var(--text-3); font-weight: 400; margin-left: 4px }
-
-.am-tag-row { display: flex; flex-wrap: wrap; gap: 6px }
-.am-tag-wrap { max-height: 120px; overflow-y: auto }
-.am-tag {
-  padding: 4px 12px; border: 1px solid var(--border); border-radius: 20px;
-  background: var(--bg); color: var(--text-2); font-size: 13px; cursor: pointer;
-  transition: all 0.15s ease; white-space: nowrap;
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
-.am-tag:hover { border-color: #C8392B; color: #C8392B }
-.am-tag.active { background: #C8392B; border-color: #C8392B; color: #fff }
-.am-tag-urgent.active { background: #C8392B; border-color: #C8392B }
-.am-tag-sm { padding: 3px 10px; font-size: 12px }
+@keyframes itemFadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
 
-.am-grid { display: grid; gap: 10px }
-.two-cols { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-.am-input, .am-textarea { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text-1); font-size: 14px; width: 100%; box-sizing: border-box }
-.am-textarea { resize: vertical }
+/* 页面容器 */
+.am-page {
+  padding: 40px 48px;
+  min-height: 100vh;
+  animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both;
+}
 
-.am-form-actions { display: flex; gap: 8px; margin-top: 4px }
-.am-save-btn { padding: 8px 16px; background: #C8392B; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-size: 14px }
-.am-cancel-btn { padding: 8px 16px; background: var(--border); color: var(--text-2); border: none; border-radius: 8px; cursor: pointer; font-size: 14px }
+/* 页面头部 */
+.am-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 32px;
+  animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.06s both;
+}
+.am-head-left {}
+.am-eyebrow {
+  font-size: 10px;
+  letter-spacing: 4px;
+  color: var(--text-faint, #999);
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+.am-title {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--text, #1A1A1A);
+  font-family: 'Noto Serif SC', serif;
+  margin: 0;
+}
+.am-add-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 20px;
+  background: var(--text, #1A1A1A);
+  color: var(--bg, #FAFAF8);
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  letter-spacing: 0.5px;
+  transition: opacity 0.15s, transform 0.15s;
+}
+.am-add-btn:hover { opacity: 0.85; transform: translateY(-1px); }
+.am-add-icon { font-size: 16px; line-height: 1; }
 
-.am-list { border: 1px solid var(--border); border-radius: 10px; overflow: hidden }
-.am-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); gap: 12px }
-.am-row-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0 }
-.am-row-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0 }
-.am-row-right { display: flex; align-items: center; gap: 12px; flex-shrink: 0 }
-.am-badge { font-size: 11px; padding: 2px 8px; border-radius: 20px; flex-shrink: 0 }
-.badge-urgent { background: #C8392B18; color: #C8392B }
-.badge-normal { background: var(--border); color: var(--text-3) }
-.am-ann-title { font-size: 14px; color: var(--text-1) }
-.am-summary { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
-.am-meta { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.am-date { font-size: 12px; color: var(--text-3) }
-.am-del-btn { padding: 4px 10px; background: #C8392B18; border: none; border-radius: 6px; cursor: pointer; color: #C8392B; font-size: 13px }
-.am-empty { padding: 20px; text-align: center; color: var(--text-3); font-size: 14px }
+/* 表单 */
+.am-form {
+  background: var(--bg-sub, #F5F4F0);
+  border: 1px solid var(--border, #E0DED8);
+  border-radius: 12px;
+  padding: 24px;
+  margin-bottom: 32px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.04);
+}
+.am-form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.am-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.am-form-row.two-cols { grid-template-columns: 1fr 1fr; }
+.am-field { display: flex; flex-direction: column; gap: 6px; }
+.am-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #666);
+  letter-spacing: 0.5px;
+}
+.am-req { color: #C8392B; }
+.am-hint { font-size: 10px; color: var(--text-faint, #999); font-weight: 400; margin-left: 4px; }
+.am-input, .am-textarea {
+  padding: 10px 14px;
+  border: 1px solid var(--border, #E0DED8);
+  border-radius: 8px;
+  background: var(--bg, #FAFAF8);
+  color: var(--text, #1A1A1A);
+  font-size: 13px;
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  transition: border-color 0.15s;
+}
+.am-input:focus, .am-textarea:focus { border-color: var(--text, #1A1A1A); }
+.am-textarea { resize: vertical; min-height: 80px; font-family: inherit; line-height: 1.6; }
 
-@media (max-width: 640px) {
-  .two-cols { grid-template-columns: 1fr }
-  .am-row { flex-direction: column; align-items: flex-start }
-  .am-row-right { width: 100%; justify-content: space-between }
+/* 标签选择 */
+.am-tag-group { display: flex; flex-wrap: wrap; gap: 6px; }
+.am-tag-wrap { max-height: 100px; overflow-y: auto; }
+.am-tag {
+  padding: 5px 14px;
+  border: 1px solid var(--border, #E0DED8);
+  border-radius: 20px;
+  background: var(--bg, #FAFAF8);
+  color: var(--text-muted, #666);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.am-tag:hover { border-color: #C8392B; color: #C8392B; }
+.am-tag.active { background: #C8392B; border-color: #C8392B; color: #fff; }
+.am-tag-urgent.active { background: #C8392B; border-color: #C8392B; }
+.am-tag-sm { padding: 4px 10px; font-size: 11px; }
+.am-empty-hint { font-size: 12px; color: var(--text-faint, #999); }
+
+/* 表单按钮 */
+.am-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-light, rgba(0,0,0,0.06));
+}
+.am-btn {
+  padding: 10px 24px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: opacity 0.15s;
+  letter-spacing: 0.3px;
+}
+.am-btn-primary { background: var(--text, #1A1A1A); color: var(--bg, #FAFAF8); }
+.am-btn-primary:hover { opacity: 0.85; }
+.am-btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+.am-btn-ghost { background: transparent; color: var(--text-muted, #666); border: 1px solid var(--border, #E0DED8); }
+.am-btn-ghost:hover { border-color: var(--text, #1A1A1A); color: var(--text, #1A1A1A); }
+
+/* 表单展开动效 */
+.am-form-enter-active { transition: all 0.32s cubic-bezier(0.22,1,0.36,1); }
+.am-form-leave-active { transition: all 0.22s ease; }
+.am-form-enter-from, .am-form-leave-to { opacity: 0; transform: translateY(-12px); }
+
+/* 公告列表 */
+.am-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--border, #E0DED8);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.04);
+  animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.12s both;
+}
+.am-item {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border-light, rgba(0,0,0,0.06));
+  transition: background 0.12s;
+  animation: itemFadeUp 0.36s cubic-bezier(0.22,1,0.36,1) both;
+}
+.am-item:last-child { border-bottom: none; }
+.am-item:hover { background: var(--bg-subtle, #F5F4F0); }
+.am-item-urgent { background: rgba(200,57,43,0.02); }
+.am-item-urgent:hover { background: rgba(200,57,43,0.05); }
+.am-item-bar { width: 4px; flex-shrink: 0; }
+.am-item-body { flex: 1; padding: 16px 20px; min-width: 0; }
+.am-item-top { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+.am-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  letter-spacing: 0.3px;
+  flex-shrink: 0;
+}
+.am-badge-urgent { background: rgba(200,57,43,0.12); color: #C8392B; }
+.am-badge-normal { background: var(--bg-sub, #F5F4F0); color: var(--text-muted, #666); }
+.am-item-title {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text, #1A1A1A);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.am-item-date {
+  font-size: 12px;
+  color: var(--text-faint, #999);
+  flex-shrink: 0;
+}
+.am-del-btn {
+  padding: 4px 12px;
+  background: transparent;
+  border: 1px solid rgba(200,57,43,0.3);
+  border-radius: 6px;
+  color: #C8392B;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s;
+  flex-shrink: 0;
+}
+.am-del-btn:hover { background: rgba(200,57,43,0.08); }
+.am-item-content {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-sub, #444);
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.am-item-meta {
+  font-size: 11px;
+  color: var(--text-faint, #999);
+}
+
+/* 空状态 */
+.am-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 60px 20px;
+  color: var(--text-faint, #999);
+  font-size: 14px;
+}
+.am-empty-icon { font-size: 36px; opacity: 0.3; }
+
+/* 响应式 */
+@media (max-width: 768px) {
+  .am-page { padding: 24px; }
+  .am-head { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .am-form-row { grid-template-columns: 1fr; }
+  .am-item-top { flex-wrap: wrap; }
+  .am-item-title { order: -1; width: 100%; flex: none; }
+}
+
+@media (max-width: 480px) {
+  .am-page { padding: 16px; }
+  .am-title { font-size: 22px; }
+  .am-form { padding: 16px; }
+  .am-form-actions { flex-direction: column; }
+  .am-btn { width: 100%; text-align: center; }
 }
 </style>

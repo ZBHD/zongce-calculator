@@ -261,6 +261,7 @@ import {
   Refresh
 } from '@element-plus/icons-vue'
 import axios from 'axios'
+const API = import.meta.env.VITE_API_URL || '/api'
 
 // 响应式数据
 const loading = ref(false)
@@ -315,7 +316,7 @@ const last7Days = computed(() => {
 const loadStatistics = async () => {
   statisticsLoading.value = true
   try {
-    const response = await axios.get('/api/import-histories/statistics')
+    const response = await axios.get(`${API}/import-histories/statistics`)
     statistics.value = response.data.data
   } catch (error) {
     console.error('加载统计数据失败:', error)
@@ -339,7 +340,7 @@ const loadImportHistories = async (page = 1) => {
       )
     }
 
-    const response = await axios.get('/api/import-histories', { params })
+    const response = await axios.get(`${API}/import-histories`, { params })
     importHistories.value = response.data.data
   } catch (error) {
     console.error('加载导入历史失败:', error)

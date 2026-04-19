@@ -17,6 +17,7 @@ const resolveUrl = (url) => {
     } catch { return '' }
     return url
   }
+  if (!url.startsWith('/uploads/')) return ''
   return baseUrl + url
 }
 

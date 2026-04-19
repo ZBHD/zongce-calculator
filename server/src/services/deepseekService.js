@@ -17,20 +17,43 @@ const SYSTEM_PROMPT = `你是一个专业的高校综合测评规则解析助手
       "score_type": "fixed",
       "score_value": 4,
       "max_score": 4,
+      "score_config": null,
       "is_deduction": false,
       "is_one_time": true,
+      "requires_proof": true
+    },
+    {
+      "category_name": "竞赛类指标",
+      "name": "国家级竞赛获奖",
+      "description": "团队赛取前7名成员计分，个人赛全额计分",
+      "score_type": "tiered",
+      "score_value": 10,
+      "max_score": 10,
+      "score_config": {
+        "national": { "一等奖": 10, "二等奖": 9, "三等奖": 8, "参与": 4 },
+        "provincial": { "一等奖": 8, "二等奖": 7, "三等奖": 6, "参与": 3 },
+        "city": { "一等奖": 6, "二等奖": 5, "三等奖": 4, "参与": 2 },
+        "school": { "一等奖": 5, "二等奖": 4, "三等奖": 3, "参与": 1 }
+      },
+      "is_deduction": false,
+      "is_one_time": false,
       "requires_proof": true
     }
   ]
 }
 
 score_type 说明：
-- fixed：固定分值，score_value 为具体分数
-- tiered：分档计分，score_value 填最高档分数，description 中说明各档规则
-- formula：公式计算（如课程平均分×50%），score_value 填 0，description 中说明公式
+- fixed：固定分值，score_value 为具体分数，score_config 为 null
+- tiered：分档计分，score_value 填最高档分数，score_config 必须填写结构化分档数据
+- formula：公式计算（如课程平均分×50%），score_value 填 0，score_config 为 null，description 中说明公式
+
+score_config 格式说明（仅 tiered 类型需要）：
+- 按级别组织，常用级别：national（国家级）、provincial（省级）、city（市级）、school（校级）、college（院级）
+- 每个级别下按奖项等级组织，键名使用中文：一等奖、二等奖、三等奖、参与
+- 示例：{ "national": { "一等奖": 10, "二等奖": 8 }, "provincial": { "一等奖": 6, "二等奖": 4 } }
 
 is_deduction：true 表示扣分项，false 表示加分项
-is_one_time：true 表示只能获得一次（如证书类）
+is_one_time：true 表示只能获得一次（如证书类），false 表示可多次累加
 requires_proof：true 表示需要上传证明材料`;
 
 /**

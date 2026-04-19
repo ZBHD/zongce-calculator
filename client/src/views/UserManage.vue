@@ -249,16 +249,32 @@ function handleFileChange(file) {
   const reader = new FileReader()
   reader.onload = (e) => {
     const wb = XLSX.read(e.target.result, { type: 'array' })
-    const ws = wb.Sheets[wb.SheetNames[0]]
-    const json = XLSX.utils.sheet_to_json(ws, { header: 1 })
-    importPreview.value = json.slice(0, 6)
-    importUsers.value = json.slice(1).filter(r => r[0]).map(r => ({
+    // 遍历所有 sheet，合并数据
+    const allRows = []
+    for (const name of wb.SheetNames) {
+      const ws = wb.Sheets[name]
+      const json = XLSX.utils.sheet_to_json(ws, { header: 1 })
+      // 跳过空 sheet 和只有表头的 sheet
+      // 用户数据至少需要 4 列（学号、姓名、空、班级），过滤掉列数不够的行（如学院数据只有3列）
+      if (json.length > 1) {
+        const dataRows = json.slice(1).filter(r => r[0] && r.length >= 4)
+        allRows.push(...dataRows)
+      }
+    }
+    // Excel 实际列顺序: student_id, name, role, class_name, college_id, password
+    importUsers.value = allRows.map(r => ({
       student_id: String(r[0]),
       name: String(r[1]),
+      role: String(r[2] || 'student'),
       class_name: String(r[3] || ''),
-      role: String(r[4] || 'student'),
-      password: String(r[5]),
+      college_id: r[4] ? Number(r[4]) : null,
+      password: String(r[5] || '123456'),
     }))
+    // 预览：表头行 + 前5条实际导入数据（来自所有 sheet 合并结果）
+    importPreview.value = [
+      ['学号', '姓名', '角色', '班级', '学院ID', '密码'],
+      ...importUsers.value.slice(0, 5),
+    ]
   }
   reader.readAsArrayBuffer(file.raw)
 }
@@ -399,11 +415,11 @@ async function saveClasses() {
           <tr v-for="(row, idx) in list" :key="row.id" class="um-row" :class="{ selected: selectedIds.includes(row.id) }">
             <td><input type="checkbox" class="um-checkbox" :checked="selectedIds.includes(row.id)" @change="toggleSelect(row.id)" /></td>
             <td class="um-td-idx">{{ (page-1)*pageSize+idx+1 }}</td>
-            <td class="um-td-id">{{ row.student_id }}</td>
-            <td class="um-td-name">{{ row.name }}</td>
+            <td class="um-td-id" v-text="row.student_id"></td>
+            <td class="um-td-name" v-text="row.name"></td>
             <td><span class="um-role" :class="'um-role-'+row.role"><span class="um-role-dot"></span>{{ ROLE_MAP[row.role]||row.role }}</span></td>
-            <td class="um-td-muted">{{ row.class_name||"—" }}</td>
-            <td class="um-td-muted">{{ row.created_at?row.created_at.slice(0,10):"—" }}</td>
+            <td class="um-td-muted" v-text="row.class_name||'—'"></td>
+            <td class="um-td-muted">{{ row.created_at?row.created_at.slice(0,10):'—' }}</td>
             <td class="um-td-ops">
               <template v-if="activeTab === 'normal'">
                 <button class="um-op" @click="openEdit(row)">编辑</button><span class="um-op-sep">·</span>
@@ -474,7 +490,7 @@ async function saveClasses() {
       <div class="um-modal um-modal-lg">
         <div class="um-modal-head"><div class="um-modal-title">批量导入用户</div><button class="um-modal-close" @click="importVisible=false">×</button></div>
         <div class="um-modal-body">
-          <p class="um-hint">Excel 列顺序：学号 / 姓名 / (留空) / 班级 / 角色 / 密码，第一行为表头。角色可填：student（学生）、class_committee（班委）、counselor（辅导员）</p>
+          <p class="um-hint">Excel 列顺序：学号 / 姓名 / 角色 / 班级 / 学院ID / 密码，第一行为表头。角色可填：student（学生）、class_committee（班委）、counselor（辅导员）。学院ID：1=信息工程学院，2=文史学院。系统会自动读取所有 Sheet 并合并数据。</p>
           <el-upload action="#" :auto-upload="false" :on-change="handleFileChange" accept=".xlsx,.xls" :show-file-list="false"><button class="um-btn-secondary" type="button">选择 Excel 文件</button></el-upload>
           <div v-if="importPreview.length" class="um-preview"><div class="um-preview-title">预览（前6行）</div><table class="um-preview-table"><tr v-for="(row,i) in importPreview" :key="i"><td v-for="(cell,j) in row" :key="j">{{ cell }}</td></tr></table></div>
           <div v-if="importResult" class="um-import-result"><div class="um-result-ok">成功导入 {{ importResult.created }} 条</div><div class="um-result-skip" v-if="importResult.skipped">跳过 {{ importResult.skipped }} 条</div><div v-if="importResult.errors&&importResult.errors.length"><div class="um-result-err-title">错误记录</div><div v-for="(e,i) in importResult.errors" :key="i" class="um-result-err">{{ e }}</div></div></div>

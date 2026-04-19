@@ -6,10 +6,12 @@ CREATE TABLE IF NOT EXISTS users (
   id INT AUTO_INCREMENT PRIMARY KEY,
   student_id VARCHAR(20) NOT NULL UNIQUE COMMENT '学号',
   name VARCHAR(50) NOT NULL COMMENT '姓名',
-  role ENUM('student','class_committee','admin') NOT NULL DEFAULT 'student' COMMENT '角色',
+  role ENUM('student','class_committee','counselor','college_admin','school_admin') NOT NULL DEFAULT 'student' COMMENT '角色',
   password VARCHAR(255) NOT NULL COMMENT '密码(bcrypt)',
   class_name VARCHAR(50) COMMENT '班级',
+  college_id INT DEFAULT NULL COMMENT '所属学院ID',
   is_first_login TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否首次登录',
+  is_archived TINYINT(1) DEFAULT 0 COMMENT '是否已归档',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -27,6 +29,7 @@ CREATE TABLE IF NOT EXISTS metric_categories (
 -- 综测指标表
 CREATE TABLE IF NOT EXISTS metrics (
   id INT AUTO_INCREMENT PRIMARY KEY,
+  college_id INT DEFAULT NULL COMMENT '所属学院ID，NULL表示通用指标',
   category_id INT NOT NULL COMMENT '所属二级分类',
   name VARCHAR(200) NOT NULL COMMENT '指标名称',
   description TEXT COMMENT '说明',
@@ -63,6 +66,7 @@ CREATE TABLE IF NOT EXISTS applications (
   score_claimed DECIMAL(5,2) NOT NULL COMMENT '学生申报分值',
   score_approved DECIMAL(5,2) DEFAULT NULL COMMENT '审核通过分值',
   status ENUM('pending','approved','rejected','appealing') NOT NULL DEFAULT 'pending',
+  workflow_stage VARCHAR(30) DEFAULT 'class_review' COMMENT '工作流阶段：class_review/counselor_review/college_review',
   remark VARCHAR(500) COMMENT '学生备注',
   reviewer_id INT DEFAULT NULL COMMENT '审核人ID',
   review_remark VARCHAR(500) COMMENT '审核意见',
@@ -185,7 +189,66 @@ CREATE TABLE IF NOT EXISTS announcements (
   content TEXT NOT NULL,
   priority ENUM('normal','urgent') DEFAULT 'normal',
   created_by INT,
-  expires_at DATETIME NULL,
+  college_id INT DEFAULT NULL COMMENT '所属学院ID（仅college_admin发布时使用）',
+  starts_at DATETIME NULL COMMENT '生效开始时间',
+  expires_at DATETIME NULL COMMENT '过期时间',
+  target_role VARCHAR(200) DEFAULT 'all' COMMENT '目标角色（支持多值，逗号分隔）',
+  target_class VARCHAR(100) DEFAULT NULL COMMENT '目标班级（支持多值，逗号分隔）',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 学院表
+CREATE TABLE IF NOT EXISTS colleges (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL COMMENT '学院全称',
+  short_name VARCHAR(50) DEFAULT NULL COMMENT '学院简称',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 辅导员-班级关联表
+CREATE TABLE IF NOT EXISTS counselor_classes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  counselor_id INT NOT NULL COMMENT '辅导员用户ID',
+  class_name VARCHAR(50) NOT NULL COMMENT '班级名称',
+  college_id INT DEFAULT NULL COMMENT '所属学院ID',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (counselor_id) REFERENCES users(id) ON DELETE CASCADE,
+  KEY idx_counselor (counselor_id),
+  KEY idx_class (class_name),
+  KEY idx_college (college_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 班级工作流状态表（记录每个班级每个学期的综测申报流程状态）
+CREATE TABLE IF NOT EXISTS workflow_states (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  semester_id INT NOT NULL COMMENT '学期ID',
+  class_name VARCHAR(50) NOT NULL COMMENT '班级名称',
+  stage ENUM('student_filling','class_submitted','counselor_confirmed','college_submitted','finalized') NOT NULL DEFAULT 'student_filling' COMMENT '当前阶段',
+  returned_to ENUM('class','counselor','college') DEFAULT NULL COMMENT '退回到哪个阶段',
+  return_reason TEXT DEFAULT NULL COMMENT '退回原因',
+  returned_by INT DEFAULT NULL COMMENT '退回人ID',
+  returned_at TIMESTAMP NULL COMMENT '退回时间',
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (semester_id) REFERENCES semesters(id) ON DELETE CASCADE,
+  FOREIGN KEY (returned_by) REFERENCES users(id) ON DELETE SET NULL,
+  UNIQUE KEY uk_semester_class (semester_id, class_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 指标导入历史表（记录AI解析导入的历史）
+CREATE TABLE IF NOT EXISTS import_histories (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL COMMENT '操作用户ID',
+  college_id INT DEFAULT NULL COMMENT '所属学院ID',
+  categories_count INT DEFAULT 0 COMMENT '导入的分类数量',
+  metrics_count INT DEFAULT 0 COMMENT '导入的指标数量',
+  success_metrics INT DEFAULT 0 COMMENT '成功导入的指标数量',
+  failed_metrics INT DEFAULT 0 COMMENT '失败的指标数量',
+  status ENUM('pending','completed','failed') DEFAULT 'pending' COMMENT '导入状态',
+  error_message TEXT DEFAULT NULL COMMENT '错误信息',
+  metadata JSON DEFAULT NULL COMMENT '元数据（文件名、文件大小等）',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

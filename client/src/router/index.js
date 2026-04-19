@@ -129,6 +129,15 @@ router.beforeEach((to, _from, next) => {
   const role  = user.role || ''
   const mobile = isMobile()
 
+  // query 参数白名单过滤，防止不可信参数注入
+  const SAFE_TABS = new Set(['pending', 'appealing', 'reviewed'])
+  if (to.query.tab && !SAFE_TABS.has(to.query.tab)) {
+    const cleaned = { ...to.query }
+    delete cleaned.tab
+    next({ path: to.path, query: cleaned, replace: true })
+    return
+  }
+
   // 未登录访问需认证路由 → 跳登录页
   if (to.meta.requiresAuth && !token) {
     next('/login')

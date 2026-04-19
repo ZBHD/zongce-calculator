@@ -259,6 +259,8 @@ import {
   CircleCheck
 } from '@element-plus/icons-vue'
 import templateService from '../services/templateService'
+import axios from 'axios'
+const API = import.meta.env.VITE_API_URL || '/api'
 
 const presetTemplates = ref([])
 const showImportDialog = ref(false)
@@ -417,7 +419,7 @@ const applyTemplate = async () => {
 const exportCurrentTemplate = async () => {
   try {
     // 获取当前指标数据
-    const response = await axios.get('/api/metrics')
+    const response = await axios.get(`${API}/metrics`)
     const metrics = []
     const categories = []
 

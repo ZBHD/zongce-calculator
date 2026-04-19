@@ -4,6 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Always Follow
 
+需要使用密码是，读取 password.md，没有的再像用户询问
 - **涉及到前端修改、设计、重置类型任务时，必须先调用 `frontend-design` 插件**，再进行任何代码改动。触发条件包括但不限于：修改 `.vue` 文件的模板或样式部分、调整页面布局、重新设计 UI 组件、新增页面或面板、修改配色/字体/间距等视觉属性、添加或调整动效。纯后端逻辑、API、数据库、配置文件的改动不需要。**此规则不可跳过，无论改动大小。**
 - **所有新页面和页面内主要区块必须加入入场动效**，使用以下标准模式：
   ```css
@@ -48,40 +49,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - **bug 修复**：递增补丁版本号，写入 `logs/buglog.md`，更新 `README.md` 对应功能描述后的版本标注，同步修改 `Login.vue` 版本号，然后 commit
   - **新功能开发**：递增适当版本号，更新 `README.md` 功能简介、版本记录、更新日志（新增条目并标注版本号），同步修改 `Login.vue` 版本号，然后 commit
   - **混合改动**（同时含 bug 修复和新功能）：分别处理，更新 `README.md` 功能简介、版本记录、更新日志（新增条目并标注版本号），同步修改 `Login.vue` 版本号，版本号只递增一次，在该版本中同时记录开发与bug修复
-- **部署方式**：通过以下流程部署：
-  1. 本地修改完成后，`git add` + `git commit` + `git push` 推送到 GitHub
-  2. SSH 登录服务器后执行 `bash /www/wwwroot/zongce/deploy.sh`（脚本自动 pull、强制重写 .env、build、复制前端、重启后端）
-  3. **前端部署目录**：`/www/wwwroot/personal_website/project/zongce/`（由 deploy.sh 自动复制）
-  4. **Nginx 配置**：`/etc/nginx/sites-enabled/personal_website`，`/project/zongce/` location 已配置 SPA 刷新支持
-  5. **deploy.sh 设计原则**：脚本存于服务器 `/www/wwwroot/zongce/deploy.sh`，不提交到 git（含明文密码）。每次部署在 git pull 之后立即强制重写 `.env`，彻底避免 git stash 还原占位符导致数据库连接失败（ER_ACCESS_DENIED_ERROR）。**deploy.sh 使用单引号 heredoc（`<< 'ENVEOF'`）写入 .env**，确保密码中的 `&` 等特殊字符不被 shell 解释截断。如需更新 deploy.sh，用本地生成后 scp 上传，不要在 SSH 中用 sed/printf 拼接含特殊字符的密码。本地备份位于 `deploy.sh`（不提交 git）。
-  6. **验证部署成功**：`pm2 logs zongce-server --lines 5 --nostream` 确认 out.log 有「服务器运行在」，error.log 中若有 ER_ACCESS_DENIED_ERROR 需看时间戳，若是历史记录则不影响当前运行
-
-## Development Commands
-
-### 前端（client/）
-```bash
-cd client
-npm install       # 安装依赖
-npm run dev       # 本地开发服务（默认 http://localhost:5173）
-npm run build     # 打包生产版本到 client/dist/
-npm run preview   # 预览构建产物
-```
-
-### 后端（server/）
-```bash
-cd server
-npm install       # 安装依赖
-npm run dev       # 开发模式（nodemon 热重载）
-npm start         # 生产启动（node src/index.js）
-```
-
-### 数据库初始化
-```bash
-cd server
-node run-init.js       # 初始化表结构
-node seed-metrics.js   # 写入指标种子数据
-node seed-user.js      # 写入初始用户
-```
 
 ### 环境变量
 - `client/.env`：`VITE_API_URL=http://localhost:3000/api`（参考 `.env.example`）
@@ -129,7 +96,7 @@ zongce-calculator_stable_version/
 ```
 
 ### 角色体系
-三级角色：`student` / `class_committee` / `admin`。JWT payload 含 `{ id, student_id, role }`。路由守卫中 admin 权限判断同时接受 `admin` 和 `class_committee`。
+五端角色：`student`（学生）/ `class_committee`（班委）/ `college_admin`（院学工办）/ `school_admin`（校学工办）/ `counselor`（辅导员）。JWT payload 含 `{ id, student_id, role }`。
 
 ### API 路由汇总（`/api` 前缀）
 | 模块 | 路由文件 | 说明 |

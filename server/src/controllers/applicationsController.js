@@ -83,6 +83,11 @@ async function get(req, res) {
 async function create(req, res) {
   try {
     const { semester_id, metric_id, score_claimed, remark, attachment_urls, extra_data } = req.body;
+    // 防御性解析：如果前端发送了 JSON 字符串，先解析
+    let attachmentUrls = attachment_urls;
+    if (typeof attachment_urls === 'string' && attachment_urls) {
+      try { attachmentUrls = JSON.parse(attachment_urls); } catch { attachmentUrls = null; }
+    }
     const user_id = req.user.id;
     if (!semester_id || !metric_id || score_claimed === undefined) {
       return res.status(400).json({ success: false, message: '缺少必填字段' });
@@ -111,7 +116,7 @@ async function create(req, res) {
     const [result] = await pool.query(
       'INSERT INTO applications (user_id, semester_id, metric_id, score_claimed, remark, attachment_urls, extra_data) VALUES (?,?,?,?,?,?,?)',
       [user_id, semester_id, metric_id, score_claimed, remark,
-       attachment_urls ? JSON.stringify(attachment_urls) : null,
+       Array.isArray(attachmentUrls) && attachmentUrls.length > 0 ? JSON.stringify(attachmentUrls) : null,
        extra_data ? JSON.stringify(extra_data) : null]
     );
     const newId = result.insertId;
@@ -310,10 +315,12 @@ async function batchReview(req, res) {
     let updated = 0;
     for (const id of ids) {
       const [rows] = await pool.query(
-        'SELECT a.status, a.score_claimed, u.class_name, u.college_id FROM applications a JOIN users u ON a.user_id=u.id WHERE a.id=?',
+        'SELECT a.status, a.score_claimed, a.user_id, u.class_name, u.college_id FROM applications a JOIN users u ON a.user_id=u.id WHERE a.id=?',
         [id]
       );
       if (!rows.length || rows[0].status !== 'pending') continue;
+      // 班委不能批量审核自己的申请
+      if (req.user.role === 'class_committee' && String(rows[0].user_id) === String(reviewer_id)) continue;
       // 班委只能批量审核本班申请
       if (req.user.role === 'class_committee' && rows[0].class_name !== req.user.class_name) continue;
       // 院学工办只能批量审核本学院申请

@@ -5,11 +5,11 @@ import { ElMessage } from 'element-plus'
 
 const emit = defineEmits(['back'])
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const token = localStorage.getItem('token')
+const token = () => localStorage.getItem('token')
 const user = JSON.parse(localStorage.getItem('user') || '{}')
 
 // 未登录保护
-if (!token) {
+if (!token()) {
   ElMessage.error('请先登录')
 }
 
@@ -59,11 +59,11 @@ function isGrouped(l2) { return GROUPED_CATS.includes(l2.name) }
 function isMultiSelect(l2) { return MULTI_SELECT_CATS.includes(l2.name) }
 
 onMounted(async () => {
-  if (!token) { loading.value = false; return }
+  if (!token()) { loading.value = false; return }
   loading.value = true
   // 加载截止日期
   try {
-    const { data: semData } = await axios.get(`${API}/semesters/active`, { headers: { Authorization: `Bearer ${token}` } })
+    const { data: semData } = await axios.get(`${API}/semesters/active`, { headers: { Authorization: `Bearer ${token()}` } })
     if (semData.data) {
       SEMESTER_ID.value = semData.data.id
       if (semData.data.submit_deadline) {
@@ -73,7 +73,7 @@ onMounted(async () => {
     }
   } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
   try {
-    const { data } = await axios.get(`${API}/metrics`, { headers: { Authorization: `Bearer ${token}` } })
+    const { data } = await axios.get(`${API}/metrics`, { headers: { Authorization: `Bearer ${token()}` } })
     categories.value = data.data
     for (const l1 of data.data)
       for (const l2 of l1.children) {
@@ -103,7 +103,7 @@ onMounted(async () => {
   }
   // 并行加载已提交申请 + 草稿（独立处理，不影响指标加载）
   try {
-    const headers = { Authorization: `Bearer ${token}` }
+    const headers = { Authorization: `Bearer ${token()}` }
     const [appsRes, draftRes] = await Promise.allSettled([
       axios.get(`${API}/applications?user_id=${user.id}&semester_id=${SEMESTER_ID.value}`, { headers }),
       axios.get(`${API}/drafts/${user.id}/${SEMESTER_ID.value}`, { headers }),
@@ -119,8 +119,15 @@ onMounted(async () => {
           if (app.status === 'pending') ids.add(app.metric_id)
           if (app.status === 'approved') approvedIds.add(app.metric_id)
           // 恢复附件URL到formState
-          if (formState.value[app.metric_id] && app.attachment_urls?.length) {
-            formState.value[app.metric_id].uploadUrls = app.attachment_urls
+          if (formState.value[app.metric_id] && app.attachment_urls) {
+            try {
+              const urls = typeof app.attachment_urls === 'string'
+                ? JSON.parse(app.attachment_urls)
+                : app.attachment_urls
+              if (Array.isArray(urls) && urls.length > 0) {
+                formState.value[app.metric_id].uploadUrls = urls
+              }
+            } catch { /* ignore parse error */ }
           }
         }
       }
@@ -256,7 +263,7 @@ async function handleUpload(metricId, file) {
     const fd = new FormData()
     fd.append('file', file.raw)
     const { data } = await axios.post(`${API}/upload`, fd, {
-      headers: { 'Content-Type': 'multipart/form-data', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'multipart/form-data', Authorization: `Bearer ${token()}` },
     })
     if (data.success) {
       state.uploadUrls.push(data.url)
@@ -313,7 +320,7 @@ function scheduleSaveDraft() {
   clearTimeout(draftTimer)
   draftTimer = setTimeout(async () => {
     try {
-      const headers = { Authorization: `Bearer ${token}` }
+      const headers = { Authorization: `Bearer ${token()}` }
       await axios.put(`${API}/drafts/${user.id}/${SEMESTER_ID.value}`,
         { draft_data: { formState: formState.value, groupState: groupState.value } },
         { headers }
@@ -326,13 +333,40 @@ async function revokeApp(metricId) {
   const appId = submittedApps.value[metricId]
   if (!appId) return
   try {
-    await axios.delete(`${API}/applications/${appId}`, { headers: { Authorization: `Bearer ${token}` } })
+    await axios.delete(`${API}/applications/${appId}`, { headers: { Authorization: `Bearer ${token()}` } })
     const newSet = new Set(submittedMetricIds.value)
     newSet.delete(metricId)
     submittedMetricIds.value = newSet
     const newMap = { ...submittedApps.value }
     delete newMap[metricId]
     submittedApps.value = newMap
+    // 清理 formState 残留状态
+    if (formState.value[metricId]) {
+      formState.value[metricId].checked = false
+      formState.value[metricId].uploadUrls = []
+      formState.value[metricId].count = 1
+      formState.value[metricId].expanded = false
+      formState.value[metricId].selectedKey = null
+      formState.value[metricId].avgInput = ''
+    }
+    // 清理 groupState 中对该 metricId 的引用
+    for (const l1 of categories.value) {
+      for (const l2 of l1.children) {
+        if (isGrouped(l2)) {
+          const gs = groupState.value[l2.id]
+          if (!gs) continue
+          if (gs.selectedIds && gs.selectedIds.includes(metricId)) {
+            gs.selectedIds = gs.selectedIds.filter(id => id !== metricId)
+          }
+          if (gs.selectedId === metricId) gs.selectedId = null
+          if (gs.cadreSelected) {
+            for (const grpKey of Object.keys(gs.cadreSelected)) {
+              if (gs.cadreSelected[grpKey] === metricId) gs.cadreSelected[grpKey] = null
+            }
+          }
+        }
+      }
+    }
     ElMessage.success('已撤回申请')
   } catch (e) {
     ElMessage.error('撤回失败：' + (e.response?.data?.message || e.message))
@@ -397,6 +431,10 @@ async function handleSubmit() {
               ElMessage.warning(`「${m.name}」请输入 0–100 之间的有效分数`)
               return
             }
+            if (m.requires_proof && s.uploadUrls.length === 0) {
+              ElMessage.warning(`「${m.name}」需要上传证明材料`)
+              return
+            }
             selected.push({
               metric_id: m.id,
               score_claimed: parseFloat((avg * 0.5).toFixed(2)),
@@ -441,7 +479,7 @@ async function handleSubmit() {
 
   submitting.value = true
   try {
-    const headers = { Authorization: `Bearer ${token}` }
+    const headers = { Authorization: `Bearer ${token()}` }
     // 仅撤回本次也选中的同一 metric_id 的 pending 申请（避免覆盖其他已提交项）
     const selectedMetricIds = new Set(selected.map(x => x.metric_id))
     for (const [metricId, appId] of Object.entries(submittedApps.value)) {
@@ -464,7 +502,7 @@ async function handleSubmit() {
     ElMessage.success(`成功提交 ${ok} 项申请，等待审核`)
     // 清除草稿，刷新已提交集合
     try {
-      const headers = { Authorization: `Bearer ${token}` }
+      const headers = { Authorization: `Bearer ${token()}` }
       await axios.delete(`${API}/drafts/${user.id}/${SEMESTER_ID.value}`, { headers })
       const appsRes = await axios.get(`${API}/applications?user_id=${user.id}&semester_id=${SEMESTER_ID.value}`, { headers })
       if (appsRes.data.success) {

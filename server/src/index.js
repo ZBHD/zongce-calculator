@@ -25,8 +25,12 @@ const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const { securityLog } = require('./middleware/securityLog');
+
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173').split(',').map(s => s.trim());
+app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
 app.use(cors({
   origin: (origin, cb) => {
     if (!origin || ALLOWED_ORIGINS.includes(origin)) cb(null, true);
@@ -34,8 +38,19 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
+// 全局 API 速率限制：每分钟 200 次
+const apiLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 200,
+  message: { success: false, message: '请求过于频繁，请稍后重试' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use('/api', apiLimiter);
+
+// 登录专用速率限制：15 分钟 10 次
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -73,9 +88,21 @@ app.use('/api/counselor-classes', counselorClassesRouter);
 app.use('/api/workflow', workflowRouter);
 app.use('/api/metrics-import', metricsImportRouter);
 app.use('/api/import-histories', importHistoryRouter);
-// /uploads 需要登录后才能访问，防止未授权直接下载附件
-const { requireAuth } = require('./middleware/auth');
-app.use('/uploads', requireAuth, express.static(path.join(__dirname, '../uploads')));
+// /uploads 附件服务：路径穿越防护 + 安全响应头
+const uploadsDir = path.resolve(__dirname, '../uploads');
+app.use('/uploads', (req, res, next) => {
+  const requested = path.resolve(uploadsDir, req.path.replace(/^\//, ''));
+  if (!requested.startsWith(uploadsDir)) {
+    securityLog('PATH_TRAVERSAL', { ip: req.ip, path: req.path, ua: req.get('user-agent') });
+    return res.status(403).json({ success: false, message: '禁止访问' });
+  }
+  next();
+}, express.static(uploadsDir, {
+  setHeaders: (res) => {
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  },
+}));
 
 app.listen(PORT, () => {
   console.log(`服务器运行在 http://localhost:${PORT}`);

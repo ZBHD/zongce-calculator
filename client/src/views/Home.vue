@@ -21,7 +21,6 @@ import CollegesManage from '../components/CollegesManage.vue'
 import CounselorClassesManage from '../components/CounselorClassesManage.vue'
 import AnnouncementsManage from '../components/AnnouncementsManage.vue'
 import CounselorConfirm from '../components/CounselorConfirm.vue'
-import CommitteeSubmit from '../components/CommitteeSubmit.vue'
 import SchoolAudit from '../components/SchoolAudit.vue'
 import CollegeAudit from '../components/CollegeAudit.vue'
 
@@ -112,9 +111,9 @@ async function fetchVisibleAnnouncements() {
 
 async function fetchAnnouncements() {
   try {
-    const token = localStorage.getItem('token')
+    const token = () => localStorage.getItem('token')
     const [{ data }, visibleAnnouncements] = await Promise.all([
-      axios.get(`${API}/announcements/all`, { headers: { Authorization: `Bearer ${token}` } }),
+      axios.get(`${API}/announcements/all`, { headers: { Authorization: `Bearer ${token()}` } }),
       fetchVisibleAnnouncements(),
     ])
     if (data.success) {
@@ -126,8 +125,8 @@ async function fetchAnnouncements() {
 
 async function fetchClassList() {
   try {
-    const token = localStorage.getItem('token')
-    const { data } = await axios.get(`${API}/users/classes`, { headers: { Authorization: `Bearer ${token}` } })
+    const token = () => localStorage.getItem('token')
+    const { data } = await axios.get(`${API}/users/classes`, { headers: { Authorization: `Bearer ${token()}` } })
     classList.value = data.data || data || []
   } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
@@ -143,7 +142,7 @@ async function createAnnouncement() {
   if (!title || !content) return
   annSaving.value = true
   try {
-    const token = localStorage.getItem('token')
+    const token = () => localStorage.getItem('token')
     await axios.post(`${API}/announcements`, {
       title,
       content,
@@ -152,7 +151,7 @@ async function createAnnouncement() {
       expires_at: annForm.value.expires_at || null,
       target_role: annForm.value.target_role || 'all',
       target_class: annForm.value.target_class || null
-    }, { headers: { Authorization: `Bearer ${token}` } })
+    }, { headers: { Authorization: `Bearer ${token()}` } })
     closeAnnouncementDialog()
     await fetchAnnouncements()
   } catch (e) {
@@ -163,8 +162,8 @@ async function createAnnouncement() {
 
 async function deleteAnnouncement(id) {
   try {
-    const token = localStorage.getItem('token')
-    await axios.delete(`${API}/announcements/${id}`, { headers: { Authorization: `Bearer ${token}` } })
+    const token = () => localStorage.getItem('token')
+    await axios.delete(`${API}/announcements/${id}`, { headers: { Authorization: `Bearer ${token()}` } })
     await fetchAnnouncements()
   } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
 }
@@ -172,14 +171,14 @@ async function deleteAnnouncement(id) {
 async function fetchStudentScore() {
   if (['school_admin', 'college_admin'].includes(user.value.role)) return
   try {
-    const token = localStorage.getItem('token')
+    const token = () => localStorage.getItem('token')
     const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-    const semRes = await axios.get(`${API}/semesters/active`, { headers: { Authorization: `Bearer ${token}` } })
+    const semRes = await axios.get(`${API}/semesters/active`, { headers: { Authorization: `Bearer ${token()}` } })
     const semId = semRes.data?.data?.id
     if (semId) {
       const { data } = await axios.get(
         `${API}/calculate/from-db/${user.value.id}/${semId}`,
-        { headers: { Authorization: `Bearer ${token}` } }
+        { headers: { Authorization: `Bearer ${token()}` } }
       )
       if (data.success) {
         currentScore.value = data.data.total
@@ -262,7 +261,6 @@ const navItems = computed(() => {
         children: [
           { key: 'committee-audit',    label: '班级审核', icon: '◉', to: '/committee/audit' },
           { key: 'committee-progress', label: '填报进度', icon: '◇', to: '/committee/progress' },
-          { key: 'committee-submit',   label: '提交辅导员', icon: '▫', to: '/committee/submit' },
           { key: 'committee-users',    label: '班级成员', icon: '▪', to: '/committee/users' },
         ]
       },
@@ -288,14 +286,14 @@ async function fetchAdminStats() {
   if (!isAdmin.value) return
   adminLoading.value = true
   try {
-    const token = localStorage.getItem('token')
+    const token = () => localStorage.getItem('token')
     const semRes = await axios.get(`${API}/semesters/active`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token()}` }
     }).catch(() => ({ data: { data: { id: null } } }))
     const semId = semRes.data?.data?.id
     const params = semId ? `?semester_id=${semId}` : ''
     const { data } = await axios.get(`${API}/applications${params}`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token()}` }
     })
     const apps = data.data || []
     allApps.value = apps
@@ -353,9 +351,9 @@ const loginLogs = ref([])
 async function fetchLoginLogs() {
   if (!isAdmin.value) return
   try {
-    const token = localStorage.getItem('token')
+    const token = () => localStorage.getItem('token')
     const { data } = await axios.get(`${API}/auth/login-logs`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token()}` }
     })
     loginLogs.value = data.data || []
   } catch { /* silent */ }
@@ -1075,7 +1073,6 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
       <!-- 班委端专属面板 -->
       <CommitteeHome v-else-if="activeMenu === 'committee-home'" />
       <WorkflowProgress v-else-if="activeMenu === 'committee-progress'" />
-      <CommitteeSubmit v-else-if="activeMenu === 'committee-submit'" />
 
       <!-- 评分标准 -->
       <div v-else-if="activeMenu === 'standards'" class="standards-view">

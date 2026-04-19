@@ -33,6 +33,8 @@ async function list(req, res) {
       const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
       const colId = caller?.college_id ?? req.user.college_id;
       conditions.push('college_id = ?'); values.push(colId);
+      // 院学工办只能看到本院的学生、班委、辅导员（不能看到其他管理员）
+      conditions.push('role IN (?, ?, ?)'); values.push('student', 'class_committee', 'counselor');
     }
     // school_admin 不加范围限制，可看全部
 
@@ -208,7 +210,7 @@ async function batchImport(req, res) {
 async function getClasses(req, res) {
   try {
     const callerRole = req.user.role;
-    let sql = 'SELECT DISTINCT u.class_name FROM users u WHERE u.class_name IS NOT NULL AND u.class_name != \'\' AND u.class_name NOT IN (SELECT name FROM colleges)'
+    let sql = 'SELECT DISTINCT u.class_name FROM users u WHERE u.class_name IS NOT NULL AND u.class_name != \'\'';
     const values = [];
     if (callerRole === 'college_admin') {
       const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);

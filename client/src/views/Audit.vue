@@ -6,6 +6,7 @@ import { formatAnnouncementTargetRole, getAnnouncementTargetOptions, shouldLockA
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
 const baseUrl = API.startsWith('http') ? API.replace('/api', '') : API.replace('/api', '')
+const token = () => localStorage.getItem('token')
 const resolveUrl = (url) => {
   if (!url) return ''
   if (url.startsWith('http')) {
@@ -16,9 +17,10 @@ const resolveUrl = (url) => {
     } catch { return '' }
     return url
   }
-  return baseUrl + url
+  // 只允许 /uploads/ 开头的相对路径
+  if (!url.startsWith('/uploads/')) return ''
+  return `${baseUrl}${url}`
 }
-const token = () => localStorage.getItem('token')
 const axiosAuth = axios.create({ baseURL: API })
 axiosAuth.interceptors.request.use(cfg => {
   cfg.headers.Authorization = `Bearer ${token()}`
@@ -159,7 +161,13 @@ function openImage(url) {
 
 function parseUrls(val) {
   if (!val) return []
-  try { return JSON.parse(val) } catch { return [] }
+  // 如果已经是数组，直接返回
+  if (Array.isArray(val)) return val.length > 0 ? val : []
+  try {
+    const parsed = JSON.parse(val)
+    if (!Array.isArray(parsed) || parsed.length === 0) return []
+    return parsed
+  } catch { return [] }
 }
 
 function formatTime(val) {
@@ -241,7 +249,11 @@ async function doBatchReview(status) {
 
 function toggleSelectAll(checked) {
   if (checked) {
-    selectedIds.value = new Set(pendingList.value.map(a => a.id))
+    selectedIds.value = new Set(
+      pendingList.value
+        .filter(a => a.user_id !== user.id)
+        .map(a => a.id)
+    )
   } else {
     selectedIds.value = new Set()
   }
@@ -334,9 +346,6 @@ async function postAnnouncement() {
         <div class="audit-sub">待审核 {{ pendingList.length }} 条 · 已审批 {{ reviewedList.length }} 条</div>
       </div>
       <div class="head-actions">
-        <button class="hact-btn hact-announce" @click="openAnnouncementDialog()">
-          发布公告
-        </button>
         <select v-if="!isCommittee" v-model="rankingClass" class="class-select">
           <option value="">全部班级</option>
           <option v-for="c in classList" :key="c" :value="c">{{ c }}</option>
@@ -568,9 +577,12 @@ async function postAnnouncement() {
           </div>
 
           <!-- 附件 -->
-          <div class="attach-section" v-if="parseUrls(current.attachment_urls).length">
+          <div class="attach-section">
             <div class="attach-label">证明材料</div>
-            <div class="attach-list">
+            <div v-if="!parseUrls(current.attachment_urls).length" class="attach-empty">
+              学生未上传证明材料
+            </div>
+            <div v-else class="attach-list">
               <div
                 v-for="(url, i) in parseUrls(current.attachment_urls)"
                 :key="i"

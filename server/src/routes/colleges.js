@@ -50,10 +50,31 @@ router.put('/:id', requireRole('school_admin'), async (req, res) => {
 // DELETE /api/colleges/:id - 删除学院（仅 school_admin，需无关联用户）
 router.delete('/:id', requireRole('school_admin'), async (req, res) => {
   try {
-    const [[{ cnt }]] = await pool.query(
-      'SELECT COUNT(*) AS cnt FROM users WHERE college_id=?', [req.params.id]
+    // 检查 users 表关联
+    const [[{ userCnt }]] = await pool.query('SELECT COUNT(*) AS userCnt FROM users WHERE college_id=?', [req.params.id]);
+    if (userCnt > 0) return res.status(400).json({ success: false, message: '该学院下仍有用户，无法删除' });
+
+    // 检查 applications 表关联（通过 users JOIN）
+    const [[{ appCnt }]] = await pool.query(
+      'SELECT COUNT(*) AS appCnt FROM users u JOIN applications a ON u.id = a.user_id WHERE u.college_id = ?',
+      [req.params.id]
     );
-    if (cnt > 0) return res.status(400).json({ success: false, message: '该学院下仍有用户，无法删除' });
+    if (appCnt > 0) return res.status(400).json({ success: false, message: '该学院下仍有申报记录，无法删除' });
+
+    // 检查 appeals 表关联（通过 users JOIN）
+    const [[{ appealCnt }]] = await pool.query(
+      'SELECT COUNT(*) AS appealCnt FROM users u JOIN appeals a ON u.id = a.user_id WHERE u.college_id = ?',
+      [req.params.id]
+    );
+    if (appealCnt > 0) return res.status(400).json({ success: false, message: '该学院下仍有申诉记录，无法删除' });
+
+    // 检查 score_summaries 表关联（通过 users JOIN）
+    const [[{ sumCnt }]] = await pool.query(
+      'SELECT COUNT(*) AS sumCnt FROM users u JOIN score_summaries s ON u.id = s.user_id WHERE u.college_id = ?',
+      [req.params.id]
+    );
+    if (sumCnt > 0) return res.status(400).json({ success: false, message: '该学院下仍有汇总数据，无法删除' });
+
     await pool.query('DELETE FROM colleges WHERE id=?', [req.params.id]);
     res.json({ success: true });
   } catch (e) {

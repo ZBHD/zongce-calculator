@@ -127,12 +127,16 @@ async function load() {
               if (app.extra_data?.course_avg != null) {
                 formState.value[app.metric_id].avgInput = String(app.extra_data.course_avg)
               }
-              // 恢复 fixed 类型的 checked 和附件
-              if (app.status === 'pending') {
-                formState.value[app.metric_id].checked = true
-                if (app.attachment_urls?.length) {
-                  formState.value[app.metric_id].uploadUrls = app.attachment_urls
-                }
+              // 恢复已提交项的附件（仅存储，不设置 checked）
+              if (app.status === 'pending' && app.attachment_urls) {
+                try {
+                  const urls = typeof app.attachment_urls === 'string'
+                    ? JSON.parse(app.attachment_urls)
+                    : app.attachment_urls
+                  if (Array.isArray(urls) && urls.length > 0) {
+                    formState.value[app.metric_id].uploadUrls = urls
+                  }
+                } catch { /* ignore parse error */ }
               }
             }
           }
