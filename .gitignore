@@ -4,6 +4,9 @@ dist/
 
 # 环境变量配置 (实际密钥应通过其他安全方式管理)
 .env
+password.md
+CLAUDE.md
+.gitignore
 
 # IDE 和系统文件
 .vscode/
@@ -49,6 +52,7 @@ documents/
 
 # 部署脚本（deploy.sh 保留跟踪，deploy_server.sh 等一次性脚本已清理）
 deploy_server.sh
+deploy.sh
 
 # Ignore per-package env files
 client/.env*
