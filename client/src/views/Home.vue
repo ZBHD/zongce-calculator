@@ -1,28 +1,29 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, provide, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, provide, watch, defineAsyncComponent } from 'vue'
 import { formatAnnouncementTargetRole, getAnnouncementTargetOptions, shouldLockAnnouncementClass } from '../utils/announcementScope'
 import BeianFooter from '../components/BeianFooter.vue'
 import { useRouter, useRoute } from 'vue-router'
 import axios from 'axios'
 import { ElMessageBox } from 'element-plus'
-import Submission from './Submission.vue'
-import Audit from './Audit.vue'
-import MyApps from '../components/MyApps.vue'
-import SimulatePanel from '../components/SimulatePanel.vue'
-import UserManage from './UserManage.vue'
-import MetricsManage from './MetricsManage.vue'
-import SemesterManage from './SemesterManage.vue'
-import SchoolHome from '../components/SchoolHome.vue'
-import CollegeHome from '../components/CollegeHome.vue'
-import CounselorHome from '../components/CounselorHome.vue'
-import CommitteeHome from '../components/CommitteeHome.vue'
-import WorkflowProgress from '../components/WorkflowProgress.vue'
-import CollegesManage from '../components/CollegesManage.vue'
-import CounselorClassesManage from '../components/CounselorClassesManage.vue'
-import AnnouncementsManage from '../components/AnnouncementsManage.vue'
-import CounselorConfirm from '../components/CounselorConfirm.vue'
-import SchoolAudit from '../components/SchoolAudit.vue'
-import CollegeAudit from '../components/CollegeAudit.vue'
+
+const Submission = defineAsyncComponent(() => import('./Submission.vue'))
+const Audit = defineAsyncComponent(() => import('./Audit.vue'))
+const MyApps = defineAsyncComponent(() => import('../components/MyApps.vue'))
+const SimulatePanel = defineAsyncComponent(() => import('../components/SimulatePanel.vue'))
+const UserManage = defineAsyncComponent(() => import('./UserManage.vue'))
+const MetricsManage = defineAsyncComponent(() => import('./MetricsManage.vue'))
+const SemesterManage = defineAsyncComponent(() => import('./SemesterManage.vue'))
+const SchoolHome = defineAsyncComponent(() => import('../components/SchoolHome.vue'))
+const CollegeHome = defineAsyncComponent(() => import('../components/CollegeHome.vue'))
+const CounselorHome = defineAsyncComponent(() => import('../components/CounselorHome.vue'))
+const CommitteeHome = defineAsyncComponent(() => import('../components/CommitteeHome.vue'))
+const WorkflowProgress = defineAsyncComponent(() => import('../components/WorkflowProgress.vue'))
+const CollegesManage = defineAsyncComponent(() => import('../components/CollegesManage.vue'))
+const CounselorClassesManage = defineAsyncComponent(() => import('../components/CounselorClassesManage.vue'))
+const AnnouncementsManage = defineAsyncComponent(() => import('../components/AnnouncementsManage.vue'))
+const CounselorConfirm = defineAsyncComponent(() => import('../components/CounselorConfirm.vue'))
+const SchoolAudit = defineAsyncComponent(() => import('../components/SchoolAudit.vue'))
+const CollegeAudit = defineAsyncComponent(() => import('../components/CollegeAudit.vue'))
 
 const router = useRouter()
 const route = useRoute()
@@ -231,8 +232,7 @@ const navItems = computed(() => {
   if (isCollegeAdmin.value) {
     return [
       { key: 'college-home',          label: '首页',     icon: '◈', to: '/college/dashboard' },
-      { key: 'college-progress',      label: '学院进度', icon: '◉', to: '/college/progress' },
-      { key: 'college-audit',         label: '审核管理', icon: '◆', to: '/college/audit' },
+      { key: 'college-audit',         label: '审核进度', icon: '◆', to: '/college/audit' },
       { key: 'college-metrics',       label: '标准管理', icon: '▫', to: '/college/metrics' },
       { key: 'college-users',         label: '用户管理', icon: '◇', to: '/college/users' },
       { key: 'college-announcements', label: '公告管理', icon: '◐', to: '/college/announcements' },
@@ -1063,7 +1063,7 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 
       <!-- 院学工办端专属面板 -->
       <CollegeHome v-else-if="activeMenu === 'college-home'" />
-      <WorkflowProgress v-else-if="activeMenu === 'college-progress'" />
+      <CollegeAudit v-else-if="activeMenu === 'college-progress'" />
       <AnnouncementsManage v-else-if="activeMenu === 'college-announcements'" />
 
       <!-- 辅导员端专属面板 -->

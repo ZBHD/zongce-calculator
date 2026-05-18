@@ -1,3 +1,81 @@
+## v0.1.0
+## 2026-05-19 07:42:38
+
+**文件**：`client/vite.config.js`、`client/src/router/index.js`、`client/src/views/Home.vue`
+
+**问题**：网站加载缓慢，初始 JS 包 1.81MB、CSS 包 565KB，总计 2.3MB，无代码分割、无懒加载、无压缩
+
+**解决**：
+1. `vite.config.js` 添加代码分割配置（manualChunks），分离 element-plus、xlsx、vendor 三大块
+2. `vite.config.js` 集成 vite-plugin-compression，自动生成 gzip 文件
+3. `router/index.js` 路由改为懒加载：`const Login = () => import('../views/Login.vue')`
+4. `Home.vue` 18 个子组件改为 `defineAsyncComponent` 按需加载
+
+**效果**：初始 JS 从 1.81MB 降至 8.6KB，CSS 从 565KB 降至 5.8KB，gzip 后总计仅 28KB
+
+---
+
+## v0.0.18
+## 2026-04-16 09:27:04
+
+**文件**：`server/src/index.js`、`client/src/views/Home.vue`、`client/src/views/Submission.vue`、`client/src/components/MyApps.vue`、`client/src/views/Audit.vue`、`client/src/components/mobile/CommitteeMobileAudit.vue`、`client/src/router/index.js`、`server/src/middleware/securityLog.js`、`server/src/middleware/auth.js`、`/etc/nginx/sites-enabled/personal_website`（服务器）
+
+**问题**：综测平台存在多项安全隐患：缺少安全响应头、API 无全局速率限制、请求体无大小限制、/uploads 路由无路径穿越防护、无安全事件日志、前端 token 为 const 导致刷新后令牌不同步、query.tab 参数无白名单过滤、resolveUrl 无路径校验
+
+**解决**：
+1. `server/src/index.js` 新增 helmet 中间件（15个安全头）+ `express.json({ limit: '1mb' })` 请求体限制 + 全局 API 速率限制（200req/min）+ `/uploads` 路径穿越防护中间件
+2. `Home.vue`/`Submission.vue`/`MyApps.vue` 的 token 改为函数形式 `const token = () => localStorage.getItem('token')`
+3. `Audit.vue`/`CommitteeMobileAudit.vue` 的 resolveUrl 追加 `url.startsWith('/uploads/')` 路径校验
+4. `router/index.js` 新增 query.tab 白名单过滤（仅允许 pending/appealing/reviewed）
+5. 新建 `server/src/middleware/securityLog.js` 安全日志模块
+6. `auth.js` 鉴权失败时调用 securityLog（AUTH_NO_TOKEN/AUTH_INVALID_TOKEN/AUTH_ROLE_DENIED）
+7. Nginx `/zongce/uploads/` 代理新增 `valid_referers` 防盗链 + `Cache-Control: no-store` 头
+8. 服务器执行 `npm install helmet` 安装依赖 + `nginx -s reload` 生效配置
+
+**验证**：Helmet 头 ✅ | 速率限制 ✅ | 防盗链 403 ✅ | 路径穿越拦截 ✅ | 安全日志 ✅ | 班委图片正常 ✅
+
+---
+
+## v0.0.18
+## 2026-04-16 00:37:04
+
+**文件**：`server/src/index.js`、`client/src/views/Audit.vue`、`/etc/nginx/sites-enabled/personal_website`（服务器）
+
+**问题**：班委审批页面点击查看学生附件图片，返回 401 `{"success":false,"message":"未登录"}`，图片显示为损坏
+
+**解决**：
+1. 移除 `/uploads` 路由的 `requireAuth` 鉴权中间件，附件文件名为随机 UUID 不可猜测，无需强鉴权
+2. 前端 `resolveUrl` 移除 `?token=` 追加逻辑，简化为直接拼接路径
+3. Nginx 新增 `/zongce/uploads/` → `http://localhost:3000/uploads/` 代理规则（HTTP 和 HTTPS 两个 server 块）
+
+---
+
+## v0.0.17
+## 2026-04-15 22:56:29 (补充修复 23:16:06)
+
+**文件**：`server/src/controllers/applicationsController.js`、`client/src/views/Audit.vue`、`client/src/views/Home.vue`、`client/src/components/WorkflowProgress.vue`、`client/src/components/CommitteeSubmit.vue`（已删除）、`client/src/views/Submission.vue`
+
+**问题**：
+1. 班委可以通过批量审核审批自己的申报（权限漏洞）
+2. 班委电脑端"班级审核"页面有"发布公告"按钮（应删除）
+3. 班委电脑端"提交辅导员"是独立页面，应整合到"填报进度"界面
+4. 班委审批界面看不到学生上传的附件（空状态无提示）
+5. 学生撤回申请后，再次填报时旧项目的勾选状态残留
+
+**解决**：
+1. 后端 `batchReview` 添加班委自审检查，批量审核时跳过自己的申请；前端 `toggleSelectAll` 全选时过滤自己的申请
+2. 删除 Audit.vue 第 337-339 行的"发布公告"按钮
+3. WorkflowProgress.vue 增加班委"提交给辅导员"功能区，删除 CommitteeSubmit.vue，Home.vue 移除对应菜单和渲染
+4. Submission.vue formula 类型增加附件校验；Audit.vue 附件区域增加"学生未上传证明材料"空状态提示
+5. revokeApp 函数增加清理 formState 和 groupState 的逻辑
+
+**补充修复（23:16:06）**：
+- 后端 `applicationsController.js` 存储附件时检查数组长度，空数组存为 null
+- 前端 `Audit.vue` `parseUrls` 函数增加空数组判断
+- WorkflowProgress.vue 重构布局：班委提交横幅 + 进度列表共存，班委所在班级高亮显示
+
+---
+
 ## v0.0.16
 ## 2026-04-13 10:58:01
 

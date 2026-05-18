@@ -15,9 +15,22 @@ Thumbs.db
 
 # 日志和临时文件
 logs/
+!logs/buglog.md
 server/full_dump.sql
 server/reset_users.sql
-server/test_upload.txt
+
+# 测试产物
+tests/
+e2e/
+test-results/
+playwright.config.js
+
+# 服务器端一次性脚本
+server/check_server.js
+server/analyze-hdu.js
+server/reset-*.js
+server/test_*
+server/uploads/*.png
 
 # 个人文档或测试文件夹，不纳入版本控制
 documents/
@@ -34,8 +47,8 @@ documents/
 # 忽略所有目录下的 JSON 文件                                                                                      
 *.json 
 
-# 忽略部署脚本                                                                                                                           
-deploy.sh
+# 部署脚本（deploy.sh 保留跟踪，deploy_server.sh 等一次性脚本已清理）
+deploy_server.sh
 
 # Ignore per-package env files
 client/.env*

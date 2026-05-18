@@ -1,7 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import Login from '../views/Login.vue'
-import Home from '../views/Home.vue'
-import MobileApp from '../views/MobileApp.vue'
+
+const Login = () => import('../views/Login.vue')
+const Home = () => import('../views/Home.vue')
+const MobileApp = () => import('../views/MobileApp.vue')
 
 function isMobile() {
   return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768
@@ -82,7 +83,7 @@ const routes = [
 
   // ── 院学工办端 ──────────────────────────────────────────
   { path: '/college/dashboard',     component: Home, meta: roleMeta('college_admin', 'college-home') },
-  { path: '/college/progress',      component: Home, meta: roleMeta('college_admin', 'college-progress') },
+  { path: '/college/progress',      redirect: '/college/audit' },
   { path: '/college/audit',         component: Home, meta: roleMeta('college_admin', 'college-audit') },
   { path: '/college/metrics',       component: Home, meta: roleMeta('college_admin', 'college-metrics') },
   { path: '/college/users',         component: Home, meta: roleMeta('college_admin', 'college-users') },
