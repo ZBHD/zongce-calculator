@@ -1,6 +1,6 @@
 # 综测计算器 · Zongce Calculator
 
-> 邯郸学院信息工程学院学生综合测评全流程管理平台
+本项目积极参与并认可 [linux.do社区](https://linux.do)
 
 ## 功能简介
 
@@ -214,5 +214,5 @@
 - 修复二次提交覆盖已有申报记录
 
 
-本项目积极参与并认可 [linux.do社区](linux.do)
+
 ![认可linux.do](https://ld.xh.do/ld-badge.svg)
