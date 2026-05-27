@@ -372,6 +372,7 @@ async function saveClasses() {
         <option value="student">学生</option>
         <option value="class_committee">班委</option>
         <option value="counselor">辅导员</option>
+        <option value="college_admin">院学工办</option>
       </select>
       <input v-model="classFilter" class="um-search" placeholder="搜索班级" @keyup.enter="search" style="width:120px;padding-left:12px" />
       <select v-model="gradeFilter" class="um-select" @change="search">

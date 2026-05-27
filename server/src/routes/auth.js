@@ -1,11 +1,22 @@
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const router = express.Router();
-const { login, changePassword } = require('../controllers/authController');
+const { login, changePassword, logout } = require('../controllers/authController');
 const { requireAuth } = require('../middleware/auth');
 const pool = require('../config/db');
 
+// 密码修改限流：15 分钟 5 次
+const changePasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  message: { success: false, message: '密码修改尝试过于频繁，请15分钟后重试' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 router.post('/login', login);
-router.post('/change-password', requireAuth, changePassword);
+router.post('/change-password', requireAuth, changePasswordLimiter, changePassword);
+router.post('/logout', requireAuth, logout);
 
 // GET /api/auth/login-logs - 当前用户最近10条登录记录
 router.get('/login-logs', requireAuth, async (req, res) => {

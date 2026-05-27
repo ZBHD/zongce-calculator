@@ -1,12 +1,23 @@
 const pool = require('../config/db');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const { addToBlacklist } = require('../middleware/tokenBlacklist');
 
 if (!process.env.JWT_SECRET) {
   throw new Error('环境变量 JWT_SECRET 未配置，服务器拒绝启动');
 }
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_EXPIRES = '7d';
+
+function signToken(user) {
+  const jti = crypto.randomUUID();
+  return jwt.sign(
+    { id: user.id, student_id: user.student_id, role: user.role, college_id: user.college_id, class_name: user.class_name, jti },
+    JWT_SECRET,
+    { algorithm: 'HS256', issuer: 'zongce-server', expiresIn: JWT_EXPIRES }
+  );
+}
 
 // POST /api/auth/login
 async function login(req, res) {
@@ -30,11 +41,7 @@ async function login(req, res) {
       return res.status(401).json({ success: false, message: '学号或密码错误' });
     }
 
-    const token = jwt.sign(
-      { id: user.id, student_id: user.student_id, role: user.role, college_id: user.college_id, class_name: user.class_name },
-      JWT_SECRET,
-      { expiresIn: JWT_EXPIRES }
-    );
+    const token = signToken(user);
 
     res.json({
       success: true,
@@ -81,11 +88,15 @@ async function changePassword(req, res) {
 
     const user = rows[0];
 
-    // 非首次登录需验证旧密码
-    if (!user.is_first_login) {
-      if (!old_password) return res.status(400).json({ success: false, message: '请提供旧密码' });
-      const valid = await bcrypt.compare(old_password, user.password);
-      if (!valid) return res.status(401).json({ success: false, message: '旧密码错误' });
+    // 始终验证旧密码
+    if (!old_password) return res.status(400).json({ success: false, message: '请提供旧密码' });
+    const valid = await bcrypt.compare(old_password, user.password);
+    if (!valid) return res.status(401).json({ success: false, message: '旧密码错误' });
+
+    // 注销旧 Token
+    if (req.user.jti) {
+      const oldExp = req.user.exp ? req.user.exp * 1000 : Date.now() + 7 * 24 * 60 * 60 * 1000;
+      addToBlacklist(req.user.jti, oldExp);
     }
 
     const hashed = await bcrypt.hash(new_password, 10);
@@ -94,15 +105,24 @@ async function changePassword(req, res) {
       [hashed, user_id]
     );
 
-    const newToken = jwt.sign(
-      { id: user.id, student_id: user.student_id, role: user.role, college_id: user.college_id, class_name: user.class_name },
-      JWT_SECRET,
-      { expiresIn: JWT_EXPIRES }
-    );
+    const newToken = signToken(user);
     res.json({ success: true, message: '密码修改成功', token: newToken });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
 }
 
-module.exports = { login, changePassword };
+// POST /api/auth/logout
+async function logout(req, res) {
+  try {
+    if (req.user && req.user.jti) {
+      const expiresAt = req.user.exp ? req.user.exp * 1000 : Date.now() + 7 * 24 * 60 * 60 * 1000;
+      addToBlacklist(req.user.jti, expiresAt);
+    }
+    res.json({ success: true, message: '已退出登录' });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+module.exports = { login, changePassword, logout };

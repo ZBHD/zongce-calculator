@@ -1,4 +1,18 @@
 const pool = require('../config/db');
+const xss = require('xss');
+
+// 自定义 xss 配置：拦截 javascript: 等危险协议
+const xssOptions = {
+  whiteList: xss.getDefaultWhiteList(),
+  onIgnoreTagAttr: (tag, name, value) => {
+    // 拦截所有属性中的 javascript: 协议
+    if (name === 'href' || name === 'src' || name === 'action' || name === 'background') {
+      if (/^\s*javascript\s*:/i.test(value)) return '';
+    }
+    // 拦截 on* 事件处理器（xss 默认已过滤，双重保险）
+    if (/^on/i.test(name)) return '';
+  },
+};
 
 const VALID_TARGET_ROLES = ['all', 'student', 'class_committee', 'counselor', 'college_admin', 'school_admin', 'admin'];
 const ALLOWED_TARGET_ROLES = {
@@ -133,6 +147,11 @@ function isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, vi
     if (row.creator_role === 'counselor' || row.creator_role === 'class_committee') return false;
   }
 
+  // 校学工办不可见院学工办发布的公告
+  if (viewerRole === 'school_admin' && row.creator_role === 'college_admin') {
+    return false;
+  }
+
   // 多值 target_class：只要 viewer 命中任意一个目标班级即可见
   const targetClasses = parseMulti(row.target_class);
   if (targetClasses.length) {
@@ -160,10 +179,16 @@ function isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, vi
 
 async function list(req, res) {
   try {
-    const viewerRole = req.query.role || '';
-    const viewerClass = req.query.class || '';
-    const viewerCollegeId = req.query.college_id ? String(req.query.college_id) : '';
-    const viewerUserId = req.query.user_id ? String(req.query.user_id) : '';
+    // 从 JWT token 获取用户身份（安全修复：不再信任前端参数）
+    const viewerUser = await getUserById(req.user.id);
+    if (!viewerUser) {
+      return res.status(401).json({ success: false, message: '用户不存在或登录已失效' });
+    }
+
+    const viewerRole = viewerUser.role || '';
+    const viewerClass = viewerUser.class_name || '';
+    const viewerCollegeId = viewerUser.college_id ? String(viewerUser.college_id) : '';
+    const viewerUserId = String(viewerUser.id);
 
     const [rows] = await pool.query(
       `SELECT a.id, a.title, a.content, a.priority,
@@ -224,8 +249,8 @@ async function listAll(req, res) {
 }
 
 async function create(req, res) {
-  const title = String(req.body.title || '').trim();
-  const content = String(req.body.content || '').trim();
+  const title = xss(String(req.body.title || '').trim(), { whiteList: {}, stripIgnoreTag: true });
+  const content = xss(String(req.body.content || '').trim(), xssOptions);
   const priority = req.body.priority === 'urgent' ? 'urgent' : 'normal';
   const starts_at = req.body.starts_at || null;
   const expires_at = req.body.expires_at || null;

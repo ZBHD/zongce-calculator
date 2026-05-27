@@ -27,6 +27,13 @@ const stageLabel = {
   finalized: '已完成',
 }
 
+const stageOrder = ['student_filling', 'class_submitted', 'counselor_confirmed', 'college_submitted', 'finalized']
+
+function stagePercent(stage) {
+  const idx = stageOrder.indexOf(stage)
+  return Math.round(((idx < 0 ? 0 : idx) / (stageOrder.length - 1)) * 100)
+}
+
 // 可审核的班级：辅导员已确认阶段
 const auditableClasses = computed(() =>
   classList.value.filter(cls => {
@@ -158,7 +165,7 @@ onMounted(fetchData)
 <template>
   <div class="ca-page">
     <div class="ca-head">
-      <div class="ca-eyebrow">COLLEGE ADMIN · AUDIT</div>
+      <div class="ca-eyebrow">COLLEGE ADMIN · AUDIT & PROGRESS</div>
       <h1 class="ca-title">本学院班级审核管理</h1>
       <div class="ca-semester" v-if="activeSemester">
         当前学期：<strong>{{ activeSemester.name }}</strong>
@@ -220,6 +227,21 @@ onMounted(fetchData)
               :disabled="acting[`reject-${cls}`]"
               @click="reject(cls)"
             >{{ acting[`reject-${cls}`] ? '处理中…' : '驳回' }}</button>
+          </div>
+        </div>
+
+        <!-- 进度条（来自 WorkflowProgress） -->
+        <div class="ca-bar-wrap" v-if="workflowMap[cls]">
+          <div class="ca-bar-track">
+            <div class="ca-bar-fill" :style="{ width: stagePercent(workflowMap[cls]?.stage) + '%' }"></div>
+          </div>
+          <div class="ca-bar-steps">
+            <span
+              v-for="(s, si) in stageOrder"
+              :key="s"
+              class="ca-step"
+              :class="{ active: stageOrder.indexOf(workflowMap[cls]?.stage || 'student_filling') >= si }"
+            >{{ stageLabel[s] }}</span>
           </div>
         </div>
 
@@ -344,6 +366,16 @@ onMounted(fetchData)
 .ca-progress-text { font-size: 12px; color: var(--text-3); }
 
 .ca-audit-actions { display: flex; gap: 8px; }
+
+/* 进度条样式（来自 WorkflowProgress） */
+.ca-bar-wrap { margin-bottom: 12px; }
+.ca-bar-track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; margin-bottom: 8px; }
+.ca-bar-fill { height: 100%; background: var(--accent, #C8392B); border-radius: 2px; transition: width 0.5s cubic-bezier(0.22,1,0.36,1); }
+.ca-bar-steps { display: flex; justify-content: space-between; }
+.ca-step { font-size: 10px; color: var(--text-3); transition: color 0.2s; }
+.ca-step.active { color: var(--text-1); font-weight: 600; }
+
+/* 下载按钮 */
 .ca-row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .ca-btn {

@@ -301,6 +301,11 @@ async function calculateFromDB(req, res) {
   try {
     const { userId, semesterId } = req.params;
 
+    // 权限校验：学生只能查询自己的分数
+    if (req.user.role === 'student' && parseInt(userId) !== req.user.id) {
+      return res.status(403).json({ success: false, message: '只能查询自己的综测分数' });
+    }
+
     // 查出该学生本学期所有已审核通过的申请（含指标分类信息）
     const [rows] = await pool.query(
       `SELECT a.score_approved, mc1.name AS cat1_name

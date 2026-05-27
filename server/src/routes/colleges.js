@@ -5,10 +5,18 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 
 router.use(requireAuth);
 
-// GET /api/colleges - 查询学院列表（所有登录用户可用，用于下拉选择）
+// GET /api/colleges - 查询学院列表（按角色限制返回范围）
 router.get('/', async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT id, name, short_name FROM colleges ORDER BY id ASC');
+    const { role, college_id } = req.user;
+    // school_admin / counselor 可查看全部学院
+    if (['school_admin', 'counselor'].includes(role)) {
+      const [rows] = await pool.query('SELECT id, name, short_name FROM colleges ORDER BY id ASC');
+      return res.json({ success: true, data: rows });
+    }
+    // 其他角色（student / class_committee / college_admin）只返回自己所属学院
+    if (!college_id) return res.json({ success: true, data: [] });
+    const [rows] = await pool.query('SELECT id, name, short_name FROM colleges WHERE id = ?', [college_id]);
     res.json({ success: true, data: rows });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });

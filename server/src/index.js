@@ -1,4 +1,16 @@
 require('dotenv').config();
+
+// 弱密钥检测
+const WEAK_SECRETS = ['your_jwt_secret', 'CHANGE_ME_TO_A_RANDOM_64_CHAR_STRING', 'secret', 'jwt_secret', 'password', '123456', 'changeme'];
+if (WEAK_SECRETS.includes(process.env.JWT_SECRET) || (process.env.JWT_SECRET && process.env.JWT_SECRET.length < 32)) {
+  if (process.env.NODE_ENV === 'production') {
+    console.error('[FATAL] JWT_SECRET 强度不足，服务器拒绝启动');
+    process.exit(1);
+  } else {
+    console.warn('[WARNING] JWT_SECRET 强度不足，生产环境必须更换');
+  }
+}
+
 const express = require('express');
 const cors = require('cors');
 const pool = require('./config/db');
@@ -30,7 +42,23 @@ const rateLimit = require('express-rate-limit');
 const { securityLog } = require('./middleware/securityLog');
 
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173').split(',').map(s => s.trim());
-app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", "data:", "blob:"],
+      fontSrc: ["'self'"],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+}));
 app.use(cors({
   origin: (origin, cb) => {
     if (!origin || ALLOWED_ORIGINS.includes(origin)) cb(null, true);
@@ -57,6 +85,12 @@ const loginLimiter = rateLimit({
   message: { success: false, message: '请求过于频繁，请15分钟后重试' },
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => {
+    // IP白名单绕过速率限制
+    const whitelistIPs = (process.env.RATE_LIMIT_WHITELIST_IPS || '').split(',').map(s => s.trim()).filter(Boolean);
+    const clientIP = req.ip || req.connection.remoteAddress;
+    return whitelistIPs.includes(clientIP);
+  },
 });
 
 // 健康检查
@@ -101,8 +135,28 @@ app.use('/uploads', (req, res, next) => {
   setHeaders: (res) => {
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.set('Content-Disposition', 'attachment');
   },
 }));
+
+// 全局错误处理
+app.use((err, req, res, next) => {
+  console.error('[Unhandled Error]', err);
+  const statusCode = err.status || err.statusCode || 500;
+  const isProduction = process.env.NODE_ENV === 'production';
+  res.status(statusCode).json({
+    success: false,
+    message: isProduction ? '服务器内部错误' : err.message,
+  });
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Unhandled Rejection]', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Uncaught Exception]', err);
+  if (process.env.NODE_ENV === 'production') process.exit(1);
+});
 
 app.listen(PORT, () => {
   console.log(`服务器运行在 http://localhost:${PORT}`);

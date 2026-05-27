@@ -46,7 +46,7 @@ async function list(req, res) {
     const offset = (parseInt(page) - 1) * parseInt(pageSize);
     const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total FROM users ${where}`, values);
     const [rows] = await pool.query(
-      `SELECT id, student_id, name, role, class_name, college_id, is_first_login, is_archived, created_at FROM users ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+      `SELECT id, student_id, name, role, class_name, college_id, is_archived, created_at FROM users ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
       [...values, parseInt(pageSize), offset]
     );
     res.json({ success: true, data: rows, total, page: parseInt(page), pageSize: parseInt(pageSize) });
@@ -59,7 +59,7 @@ async function list(req, res) {
 async function get(req, res) {
   try {
     const [rows] = await pool.query(
-      'SELECT id, student_id, name, role, class_name, college_id, is_first_login, created_at FROM users WHERE id = ?',
+      'SELECT id, student_id, name, role, class_name, college_id, created_at FROM users WHERE id = ?',
       [req.params.id]
     );
     if (!rows.length) return res.status(404).json({ success: false, message: '用户不存在' });
@@ -137,7 +137,12 @@ async function update(req, res) {
       const hashed = await bcrypt.hash(password, 10);
       fields.push('password = ?'); values.push(hashed);
     }
-    if (is_first_login !== undefined) { fields.push('is_first_login = ?'); values.push(is_first_login); }
+    if (is_first_login !== undefined) {
+      if (req.user.role !== 'school_admin') {
+        return res.status(403).json({ success: false, message: '无权修改此字段' });
+      }
+      fields.push('is_first_login = ?'); values.push(is_first_login);
+    }
     if (!fields.length) return res.status(400).json({ success: false, message: '无更新字段' });
     values.push(req.params.id);
     await pool.query(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, values);
@@ -228,6 +233,14 @@ async function getClasses(req, res) {
     } else if (callerRole === 'class_committee') {
       sql += ' AND u.class_name = ?';
       values.push(req.user.class_name);
+    } else {
+      // student 等其他角色只返回自己班级
+      if (req.user.class_name) {
+        sql += ' AND u.class_name = ?';
+        values.push(req.user.class_name);
+      } else {
+        return res.json({ success: true, data: [] });
+      }
     }
     sql += ' ORDER BY class_name ASC';
     const [rows] = await pool.query(sql, values);

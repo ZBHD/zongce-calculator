@@ -1,6 +1,6 @@
 const OpenAI = require('openai');
 
-const SYSTEM_PROMPT = `你是一个专业的高校综合测评规则解析助手。
+const SYSTEM_PROMPT = `请以 JSON 格式输出结果。你是一个专业的高校综合测评规则解析助手。
 用户会提供一份综测评价办法的文档文本，你需要从中提取所有指标分类和评分规则。
 
 请严格按照以下 JSON 格式输出，不要输出任何其他内容：
@@ -69,26 +69,41 @@ async function parseMetricsFromText(documentText) {
   const client = new OpenAI({
     apiKey: process.env.DEEPSEEK_API_KEY,
     baseURL: 'https://api.deepseek.com',
+    timeout: 120000, // 2分钟超时
   });
 
-  const response = await client.chat.completions.create({
-    model: 'deepseek-chat',
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: `请解析以下综测评价办法文档：\n\n${documentText}` },
-    ],
-    response_format: { type: 'json_object' },
-    temperature: 0.1,
-  });
+  console.log('[deepseekService] Calling API with text length:', documentText.length);
 
-  const content = response.choices[0].message.content;
-  const parsed = JSON.parse(content);
+  try {
+    const response = await client.chat.completions.create({
+      model: 'deepseek-chat',
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: `请解析以下综测评价办法文档：\n\n${documentText}` },
+      ],
+      response_format: { type: 'json_object' },
+      temperature: 0.1,
+    });
 
-  if (!parsed.categories || !parsed.metrics) {
-    throw new Error('AI 返回格式不符合预期');
+    console.log('[deepseekService] API response received, usage:', response.usage);
+
+    const content = response.choices[0].message.content;
+    if (!content) {
+      throw new Error('AI 返回空内容');
+    }
+
+    const parsed = JSON.parse(content);
+
+    if (!parsed.categories || !parsed.metrics) {
+      throw new Error('AI 返回格式不符合预期');
+    }
+
+    console.log('[deepseekService] Parsed:', parsed.categories.length, 'categories,', parsed.metrics.length, 'metrics');
+    return parsed;
+  } catch (e) {
+    console.error('[deepseekService] API error:', e.message, e.status, e.code);
+    throw e;
   }
-
-  return parsed;
 }
 
 module.exports = { parseMetricsFromText };

@@ -1,7 +1,10 @@
 const pool = require('../config/db');
 const PDFDocument = require('pdfkit');
+const path = require('path');
+const fs = require('fs');
 
-const FONT_PATH = 'C:/Windows/Fonts/simhei.ttf';
+const FONT_PATH = path.resolve(__dirname, '../assets/fonts/simhei.ttf');
+const FONT_EXISTS = fs.existsSync(FONT_PATH);
 
 const CATEGORY_CAPS = {
   '学习成绩': 60,
@@ -88,8 +91,10 @@ exports.generateReport = async (req, res) => {
     );
     doc.pipe(res);
 
-    doc.registerFont('msyh', FONT_PATH);
-    doc.font('msyh');
+    if (FONT_EXISTS) {
+      doc.registerFont('msyh', FONT_PATH);
+      doc.font('msyh');
+    }
 
     // 标题
     const title = `${semester.name} ${user.name} 综合测评报告`;

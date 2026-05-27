@@ -1,3 +1,28 @@
+## v0.1.1
+## 2026-05-27 20:37:13
+
+**文件**：`server/src/middleware/auth.js`、`server/src/middleware/tokenBlacklist.js`（新建）、`server/src/controllers/authController.js`、`server/src/routes/auth.js`、`server/src/controllers/announcementsController.js`、`server/src/controllers/calculateController.js`、`server/src/controllers/usersController.js`、`server/src/controllers/reportController.js`、`server/src/middleware/upload.js`、`server/src/routes/upload.js`、`server/src/routes/colleges.js`、`server/src/index.js`、`server/.env.example`
+
+**问题**：安全测试发现 11 项漏洞（1 严重 / 5 中危 / 5 低危），涵盖 JWT 算法混淆、Token 无法注销、存储型 XSS、IDOR、信息泄露、文件上传绕过等
+
+**解决**：
+1. `auth.js`：`jwt.verify` 强制 `algorithms: ['HS256']` + `issuer: 'zongce-server'`，阻止 alg:none/HS512 攻击；verify 后检查 Token 黑名单
+2. `tokenBlacklist.js`（新建）：内存 Map 存储已注销 jti → 过期时间，10 分钟定时清理
+3. `authController.js`：签名添加 `jti: crypto.randomUUID()` + `algorithm: 'HS256'` + `issuer: 'zongce-server'`；改密始终要求验证旧密码（删除 `is_first_login` 绕过）；新增 `logout` 函数将当前 jti 加入黑名单；改密后旧 Token 即时失效
+4. `routes/auth.js`：新增 `changePasswordLimiter`（15分钟5次）+ `POST /logout` 路由
+5. `announcementsController.js`：`title` 使用 `xss(str, { whiteList: {}, stripIgnoreTag: true })` 剥离所有 HTML；`content` 使用自定义 `xssOptions` 拦截 `javascript:` 等危险协议
+6. `calculateController.js`：`calculateFromDB` 添加学生只能查询自己分数的权限校验
+7. `usersController.js`：`list`/`get` 移除 `is_first_login` 字段；`update` 中 `is_first_login` 仅 `school_admin` 可修改；`getClasses` 添加 student 角色仅返回自己班级的限制
+8. `reportController.js`：字体路径从硬编码 Windows 路径改为 `path.resolve(__dirname, '../assets/fonts/simhei.ttf')` + 存在性检查
+9. `upload.js`：`Math.random()` 改为 `crypto.randomBytes(16).toString('hex')`；新增 `validateFileContent` 中间件使用 `file-type` 校验 Magic Bytes
+10. `routes/upload.js`：接入 `validateFileContent` 中间件
+11. `routes/colleges.js`：`GET /` 按角色限制返回范围（student/class_committee 只返回自己所属学院）
+12. `index.js`：弱密钥启动检测（生产环境 JWT_SECRET 强度不足拒绝启动）；启用 CSP 安全头；`/uploads` 静态服务添加 `Content-Disposition: attachment`；全局 Express 错误处理中间件；`uncaughtException`/`unhandledRejection` 处理
+
+**效果**：11 项漏洞全部修复，服务器已部署验证通过
+
+---
+
 ## v0.1.0
 ## 2026-05-19 07:42:38
 

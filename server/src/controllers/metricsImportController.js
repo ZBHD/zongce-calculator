@@ -9,7 +9,9 @@ const { createImportHistory } = require('../services/importHistoryService');
  * 上传文档 → 提取文本 → AI 解析 → 返回预览数据
  */
 async function parse(req, res) {
+  console.log('[metricsImport] parse called, file:', req.file?.originalname);
   if (!req.file) {
+    console.log('[metricsImport] NO FILE');
     return res.status(400).json({ success: false, message: '请上传文件' });
   }
 
@@ -18,42 +20,56 @@ async function parse(req, res) {
   const collegeId = req.user?.college_id || null;
 
   try {
+    console.log('[metricsImport] extracting text from:', filePath);
     const text = await extractText(filePath, req.file.originalname);
+    console.log('[metricsImport] extracted text length:', text?.length);
     if (!text || text.trim().length < 50) {
+      console.log('[metricsImport] text too short or empty');
       return res.status(422).json({ success: false, message: '未能从文档中识别出有效内容，请检查文档格式' });
     }
 
+    console.log('[metricsImport] calling DeepSeek API...');
     const result = await parseMetricsFromText(text);
+    console.log('[metricsImport] DeepSeek result:', result?.categories?.length, 'categories,', result?.metrics?.length, 'metrics');
 
     if (!result.metrics || result.metrics.length === 0) {
+      console.log('[metricsImport] no metrics in result');
       return res.status(422).json({ success: false, message: '未能从文档中识别出有效指标，请检查文档格式' });
     }
 
-    // 记录导入历史（pending状态）
+    // 记录导入历史（失败不影响主流程）
     if (userId) {
-      await createImportHistory({
-        user_id: userId,
-        college_id: collegeId,
-        categories_count: result.categories ? result.categories.length : 0,
-        metrics_count: result.metrics.length,
-        status: 'pending',
-        metadata: {
-          file_name: req.file.originalname,
-          file_size: req.file.size,
-          document_length: text.length
-        }
-      });
+      try {
+        await createImportHistory({
+          user_id: userId,
+          college_id: collegeId,
+          categories_count: result.categories ? result.categories.length : 0,
+          metrics_count: result.metrics.length,
+          status: 'pending',
+          metadata: {
+            file_name: req.file.originalname,
+            file_size: req.file.size,
+            document_length: text.length
+          }
+        });
+        console.log('[metricsImport] import history created');
+      } catch (histErr) {
+        console.error('[metricsImport] createImportHistory failed (non-fatal):', histErr.message);
+      }
     }
 
-    return res.json({ success: true, data: result });
+    console.log('[metricsImport] sending response...');
+    const responseData = { success: true, data: result };
+    console.log('[metricsImport] response data size:', JSON.stringify(responseData).length, 'bytes');
+    return res.json(responseData);
   } catch (err) {
+    console.error('[metricsImport] FULL ERROR:', err.message, '| status:', err.status, '| code:', err.code, '| stack:', err.stack?.split('\n')[1]);
     if (err.message && err.message.includes('DEEPSEEK_API_KEY')) {
       return res.status(502).json({ success: false, message: 'AI 解析服务未配置，请联系管理员' });
     }
-    if (err.status >= 500 || err.code === 'ECONNREFUSED') {
+    if (err.status >= 500 || err.code === 'ECONNREFUSED' || err.code === 'ETIMEDOUT' || err.code === 'ECONNRESET') {
       return res.status(502).json({ success: false, message: 'AI 解析服务暂时不可用，请稍后重试' });
     }
-    console.error('[metricsImport] parse error:', err);
     return res.status(500).json({ success: false, message: err.message || '解析失败' });
   } finally {
     // 解析完成后删除临时文件

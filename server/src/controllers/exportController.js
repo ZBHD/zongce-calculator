@@ -5,6 +5,19 @@ const pool = require('../config/db');
 
 const UPLOADS_DIR = path.join(__dirname, '../../uploads');
 
+// 标准竞赛排名（1224）：同分同名次，下一个不同分 = 前面人数+1
+function assignRank(sorted, scoreKey) {
+  for (let i = 0; i < sorted.length; i++) {
+    if (i === 0) {
+      sorted[i]._rank = 1;
+    } else if (sorted[i][scoreKey] === sorted[i - 1][scoreKey]) {
+      sorted[i]._rank = sorted[i - 1]._rank;
+    } else {
+      sorted[i]._rank = i + 1;
+    }
+  }
+}
+
 // GET /api/export/materials/:semesterId
 // 将该学期所有已审批通过申请的附件打包为 ZIP 下载
 // ZIP 内目录结构：学号-姓名/项目名称/文件名
@@ -170,8 +183,10 @@ async function exportReport(req, res) {
        ORDER BY total DESC`,
       [semesterId, user.class_name]
     );
-    const rankIndex = classRows.findIndex(r => String(r.id) === String(userId));
-    const classRank = rankIndex >= 0 ? rankIndex + 1 : '-';
+    // 标准竞赛排名：同分同名次
+    assignRank(classRows, 'total');
+    const studentRow = classRows.find(r => String(r.id) === String(userId));
+    const classRank = studentRow ? studentRow._rank : '-';
     const classTotal = classRows.length;
 
     // 生成 PDF
@@ -242,18 +257,25 @@ async function buildRankingBuffer(semesterId, className) {
   const [scoreRows] = await pool.query(sql, [semesterId, className]);
   const studentMap = {};
   for (const row of scoreRows) {
-    if (!studentMap[row.user_id]) studentMap[row.user_id] = { student_id: row.student_id, name: row.student_name, class_name: row.class_name || '', academic: 0, moral: 0, physical: 0 };
+    if (!studentMap[row.user_id]) studentMap[row.user_id] = { user_id: row.user_id, student_id: row.student_id, name: row.student_name, class_name: row.class_name || '', academic: 0, moral: 0, physical: 0 };
     const s = parseFloat(row.cat_score) || 0;
     if (row.cat1_name === '学习成绩') studentMap[row.user_id].academic = Math.min(s, 60);
     else if (row.cat1_name === '思想道德素质') studentMap[row.user_id].moral = Math.min(s, 25);
     else if (row.cat1_name === '体美劳素质') studentMap[row.user_id].physical = Math.min(s, 15);
   }
   const sorted = Object.values(studentMap).map(s => ({ ...s, total: Math.round((s.academic + s.moral + s.physical) * 100) / 100 })).sort((a, b) => b.total - a.total);
-  sorted.forEach((s, i) => { s.rank = i + 1; });
+  assignRank(sorted, 'total');
+  sorted.forEach(s => { s.rank = s._rank; });
   // 各分类内部排名
-  const acadSorted = [...sorted].sort((a,b) => b.academic - a.academic); acadSorted.forEach((s,i) => { s.academicRank = i+1; });
-  const moralSorted = [...sorted].sort((a,b) => b.moral - a.moral); moralSorted.forEach((s,i) => { s.moralRank = i+1; });
-  const physSorted = [...sorted].sort((a,b) => b.physical - a.physical); physSorted.forEach((s,i) => { s.physicalRank = i+1; });
+  const acadSorted = [...sorted].sort((a,b) => b.academic - a.academic);
+  assignRank(acadSorted, 'academic');
+  acadSorted.forEach(s => { const t = sorted.find(x=>x.user_id===s.user_id); if(t) t.academicRank = s._rank; });
+  const moralSorted = [...sorted].sort((a,b) => b.moral - a.moral);
+  assignRank(moralSorted, 'moral');
+  moralSorted.forEach(s => { const t = sorted.find(x=>x.user_id===s.user_id); if(t) t.moralRank = s._rank; });
+  const physSorted = [...sorted].sort((a,b) => b.physical - a.physical);
+  assignRank(physSorted, 'physical');
+  physSorted.forEach(s => { const t = sorted.find(x=>x.user_id===s.user_id); if(t) t.physicalRank = s._rank; });
   const students = sorted.slice().sort((a, b) => a.student_id.localeCompare(b.student_id));
 
   const workbook = new ExcelJS.Workbook();
@@ -330,7 +352,8 @@ async function buildAcademicBuffer(semesterId, className) {
      WHERE a.semester_id=? AND a.status='approved' AND mc1.name='学习成绩' AND u.class_name=?
      GROUP BY u.id ORDER BY u.student_id`, [semesterId, className]);
   const allSorted = [...rows].sort((a,b)=>(parseFloat(b.academic_total)||0)-(parseFloat(a.academic_total)||0));
-  const rankMap = {}; allSorted.forEach((s,i)=>{ rankMap[s.student_id]=i+1; });
+  assignRank(allSorted, 'academic_total');
+  const rankMap = {}; allSorted.forEach(s=>{ rankMap[s.student_id]=s._rank; });
   const workbook = new ExcelJS.Workbook();
   const ws = workbook.addWorksheet('学业成绩');
   const border = { top:{style:'thin'}, left:{style:'thin'}, bottom:{style:'thin'}, right:{style:'thin'} };
