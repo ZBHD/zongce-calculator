@@ -59,7 +59,8 @@ async function handleLogin() {
       localStorage.setItem('user', JSON.stringify(data.user))
       ElMessage.success('登录成功')
       const role = data.user.role
-      router.push(role === 'committee' ? '/home' : '/submit')
+      const ROLE_HOME = { student: '/student/welcome', class_committee: '/committee/dashboard' }
+      router.push(ROLE_HOME[role] || '/login')
     }
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '服务器错误')
@@ -69,6 +70,11 @@ async function handleLogin() {
 }
 
 const pwdRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]).*$/
+
+function blockPaste(e) {
+  e.preventDefault()
+  ElMessage.warning('确认密码框不允许粘贴，请手动输入')
+}
 
 async function handleChangePassword() {
   if (!pwdForm.new_password || !pwdForm.confirm_password) {
@@ -90,7 +96,7 @@ async function handleChangePassword() {
 
   pwdLoading.value = true
   try {
-    const endpoint = pendingUser.role === 'committee'
+    const endpoint = pendingUser.role === 'class_committee'
       ? `${API}/auth/change-password`
       : `${API}/student/change-password`
 
@@ -104,7 +110,7 @@ async function handleChangePassword() {
     localStorage.setItem('user', JSON.stringify(pendingUser))
     ElMessage.success('密码已更新，欢迎使用')
     pwdDialog.value = false
-    router.push(pendingUser.role === 'committee' ? '/home' : '/submit')
+    router.push(pendingUser.role === 'class_committee' ? '/class-setup' : '/student/submission')
   } catch (e) {
     ElMessage.error(e.response?.data?.message || '修改失败')
   } finally {
@@ -117,6 +123,7 @@ async function handleChangePassword() {
   <div class="login-root">
     <!-- 左侧装饰区 -->
     <div class="login-left">
+      <!-- 网格背景 -->
       <svg class="grid-bg" xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
         <defs>
           <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
@@ -125,16 +132,44 @@ async function handleChangePassword() {
         </defs>
         <rect width="100%" height="100%" fill="url(#grid)"/>
       </svg>
+
+      <!-- 红色装饰块 -->
       <div class="deco-rect deco-rect-1"></div>
+      <div class="deco-rect deco-rect-2"></div>
+
       <div class="left-inner">
+        <!-- Logo -->
+        <div class="brand-logo-wrap">
+          <svg viewBox="0 0 44 44" width="44" height="44" xmlns="http://www.w3.org/2000/svg">
+            <rect width="44" height="44" fill="#C8392B"/>
+            <line x1="12" y1="13" x2="32" y2="13" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="31" y1="13" x2="13" y2="31" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="12" y1="31" x2="32" y2="31" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>
+            <rect x="25" y="23" width="8" height="8" rx="1.2" fill="none" stroke="#fff" stroke-width="1.8"/>
+            <line x1="29" y1="25.5" x2="29" y2="28.5" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>
+            <line x1="26.5" y1="27" x2="31.5" y2="27" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>
+          </svg>
+        </div>
+
         <h1 class="brand-title">综测智评平台</h1>
         <p class="brand-sub">社区版 · 多租户独立管理</p>
+
         <div class="feature-list">
-          <div class="feature-item"><span class="feature-dot"></span><span>班委注册即用 · Excel批量导入学生</span></div>
-          <div class="feature-item"><span class="feature-dot"></span><span>在线申报 · 一站式提交成果材料</span></div>
-          <div class="feature-item"><span class="feature-dot"></span><span>数据隔离 · 每班独立数据库</span></div>
+          <div class="feature-item">
+            <span class="feature-dot"></span>
+            <span>班委注册即用 · Excel批量导入学生</span>
+          </div>
+          <div class="feature-item">
+            <span class="feature-dot"></span>
+            <span>在线申报 · 一站式提交成果材料</span>
+          </div>
+          <div class="feature-item">
+            <span class="feature-dot"></span>
+            <span>数据隔离 · 每班独立数据库</span>
+          </div>
         </div>
       </div>
+
       <div class="year-badge">2026 · v1.0.0</div>
     </div>
 
@@ -186,7 +221,7 @@ async function handleChangePassword() {
           <span v-else class="footer-link" @click="router.push('/register')">还没有账号？班委注册</span>
         </div>
       </div>
-      <BeianFooter />
+      <BeianFooter class="login-beian" />
     </div>
 
     <!-- 首次登录改密弹窗 -->
@@ -194,14 +229,22 @@ async function handleChangePassword() {
       <div class="modal-box">
         <div class="modal-title">首次登录 · 请修改密码</div>
         <p class="modal-desc">为保障账号安全，请设置一个包含大小写字母及特殊符号的密码（≥8位）</p>
+
         <div class="field-group">
           <label class="field-label">新密码</label>
           <input v-model="pwdForm.new_password" class="field-input" type="password" placeholder="至少8位，含大小写和特殊符号" />
         </div>
         <div class="field-group">
           <label class="field-label">确认密码</label>
-          <input v-model="pwdForm.confirm_password" class="field-input" type="password" placeholder="请手动输入确认" />
+          <input
+            v-model="pwdForm.confirm_password"
+            class="field-input"
+            type="password"
+            placeholder="请手动输入（不可粘贴）"
+            @paste.prevent="blockPaste"
+          />
         </div>
+
         <button class="login-btn" :class="{ loading: pwdLoading }" :disabled="pwdLoading" @click="handleChangePassword">
           <span v-if="!pwdLoading">确认修改并进入系统</span>
           <span v-else class="btn-loading">···</span>
@@ -212,57 +255,282 @@ async function handleChangePassword() {
 </template>
 
 <style scoped>
-.login-root { display: flex; min-height: 100vh; background: var(--bg); }
+@import url('https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700&display=swap');
 
-.login-left {
-  width: 44%; background: #111; display: flex; flex-direction: column;
-  justify-content: space-between; padding: 56px 60px; position: relative; overflow: hidden;
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+.login-root {
+  display: flex;
+  min-height: 100vh;
+  background: var(--bg);
+  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
-.grid-bg { position: absolute; inset: 0; pointer-events: none; }
-.deco-rect { position: absolute; pointer-events: none; }
-.deco-rect-1 { width: 3px; top: 0; bottom: 0; right: 0; background: linear-gradient(to bottom, transparent, #C8392B 30%, #C8392B 70%, transparent); opacity: 0.6; }
-.left-inner { position: relative; z-index: 1; animation: pageFadeUp 0.6s ease both; }
-.brand-title { font-size: 32px; font-weight: 700; color: #FAFAF8; letter-spacing: 3px; margin-bottom: 10px; }
-.brand-sub { font-size: 13px; color: rgba(250,250,248,0.35); letter-spacing: 2px; margin-bottom: 48px; }
-.feature-list { display: flex; flex-direction: column; gap: 16px; }
-.feature-item { display: flex; align-items: center; gap: 12px; font-size: 13px; color: rgba(250,250,248,0.5); animation: pageFadeUp 0.6s ease both; }
+.login-beian {
+  position: absolute;
+  bottom: 20px;
+  left: 0;
+  right: 0;
+}
+
+/* ── 左侧 ── */
+.login-left {
+  width: 44%;
+  background: #111111;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 56px 60px;
+  position: relative;
+  overflow: hidden;
+}
+
+.grid-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.deco-rect {
+  position: absolute;
+  pointer-events: none;
+}
+.deco-rect-1 {
+  width: 3px;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  background: linear-gradient(to bottom, transparent, #C8392B 30%, #C8392B 70%, transparent);
+  opacity: 0.6;
+}
+.deco-rect-2 {
+  width: 80px;
+  height: 80px;
+  border: 1px solid rgba(200,57,43,0.2);
+  bottom: 120px;
+  right: 60px;
+  transform: rotate(15deg);
+}
+
+.left-inner {
+  position: relative;
+  z-index: 1;
+  animation: fadeUp 0.6s ease both;
+}
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.brand-logo-wrap {
+  margin-bottom: 32px;
+}
+
+.brand-title {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 32px;
+  font-weight: 700;
+  color: #FAFAF8;
+  line-height: 1.25;
+  letter-spacing: 3px;
+  margin-bottom: 10px;
+}
+
+.brand-sub {
+  font-size: 12px;
+  color: rgba(250,250,248,0.35);
+  letter-spacing: 3px;
+  margin-bottom: 48px;
+}
+
+.feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.feature-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: rgba(250,250,248,0.5);
+  letter-spacing: 0.5px;
+  animation: fadeUp 0.6s ease both;
+}
 .feature-item:nth-child(1) { animation-delay: 0.1s; }
 .feature-item:nth-child(2) { animation-delay: 0.2s; }
 .feature-item:nth-child(3) { animation-delay: 0.3s; }
-.feature-dot { width: 4px; height: 4px; border-radius: 50%; background: #C8392B; flex-shrink: 0; }
-.year-badge { position: relative; z-index: 1; font-size: 11px; color: rgba(250,250,248,0.22); letter-spacing: 3px; }
+.feature-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #C8392B;
+  flex-shrink: 0;
+}
 
-.login-right { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 60px 48px; background: var(--bg); animation: fadeIn 0.5s ease 0.15s both; }
-@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-.login-box { width: 100%; max-width: 360px; }
-.login-header { margin-bottom: 32px; }
-.login-label { font-size: 26px; font-weight: 700; color: var(--text); letter-spacing: 2px; display: block; margin-bottom: 16px; }
-.login-divider { height: 2px; width: 32px; background: #C8392B; }
+.year-badge {
+  position: relative;
+  z-index: 1;
+  font-family: 'Noto Serif SC', serif;
+  font-size: 11px;
+  color: rgba(250,250,248,0.22);
+  letter-spacing: 3px;
+}
 
-.mode-switch { display: flex; gap: 0; margin-bottom: 28px; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
-.mode-btn { flex: 1; padding: 10px; border: none; background: transparent; font-size: 13px; cursor: pointer; color: var(--text-muted); transition: all 0.2s; }
-.mode-btn.active { background: #C8392B; color: #fff; }
+/* ── 右侧 ── */
+.login-right {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 48px 40px;
+  background: var(--bg);
+  position: relative;
+  animation: fadeIn 0.5s ease 0.15s both;
+}
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
 
-.field-group { margin-bottom: 20px; }
-.field-label { display: block; font-size: 10px; letter-spacing: 3px; text-transform: uppercase; color: var(--text-muted); margin-bottom: 8px; }
-.field-input { width: 100%; padding: 12px 0; background: transparent; border: none; border-bottom: 1px solid var(--border); font-size: 15px; color: var(--text); outline: none; transition: border-color 0.2s; }
-.field-input::placeholder { color: var(--text-faint); font-size: 13px; }
+.login-box {
+  width: 100%;
+  max-width: 360px;
+}
+
+.login-header {
+  margin-bottom: 40px;
+}
+.login-label {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 2px;
+  display: block;
+  margin-bottom: 16px;
+}
+.login-divider {
+  height: 2px;
+  width: 32px;
+  background: #C8392B;
+}
+
+.mode-switch {
+  display: flex;
+  gap: 0;
+  margin-bottom: 28px;
+  border: 1px solid var(--border, #E0E0DC);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.mode-btn {
+  flex: 1;
+  padding: 10px;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text-muted, #999);
+  transition: all 0.2s;
+}
+.mode-btn.active {
+  background: #C8392B;
+  color: #fff;
+}
+
+.field-group {
+  margin-bottom: 24px;
+}
+.field-label {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--text-muted, #999);
+  margin-bottom: 8px;
+}
+.field-input {
+  width: 100%;
+  padding: 12px 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border, #E0E0DC);
+  font-size: 15px;
+  color: var(--text);
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.2s;
+  border-radius: 0;
+}
+.field-input::placeholder { color: var(--text-faint, #BEBEBB); font-size: 13px; }
 .field-input:focus { border-bottom-color: #C8392B; }
 
-.login-btn { width: 100%; margin-top: 32px; padding: 14px; background: #C8392B; color: #fff; border: none; font-size: 15px; letter-spacing: 6px; cursor: pointer; transition: background 0.2s; }
-.login-btn:hover:not(:disabled) { background: #a82e24; }
+.login-btn {
+  width: 100%;
+  margin-top: 40px;
+  padding: 14px;
+  background: #C8392B;
+  color: #fff;
+  border: none;
+  font-family: 'Noto Serif SC', serif;
+  font-size: 15px;
+  letter-spacing: 6px;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.1s;
+}
+.login-btn:hover:not(:disabled) { background: #a82e24; transform: translateY(-1px); }
+.login-btn:active:not(:disabled) { transform: translateY(0); }
 .login-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-loading { display: inline-block; animation: pulse 1s infinite; }
-@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
 
-.login-footer { text-align: center; margin-top: 20px; }
-.footer-link { font-size: 13px; color: var(--text-muted); cursor: pointer; }
+.login-footer {
+  text-align: center;
+  margin-top: 20px;
+}
+.footer-link {
+  font-size: 13px;
+  color: var(--text-muted, #999);
+  cursor: pointer;
+  transition: color 0.2s;
+}
 .footer-link:hover { color: #C8392B; }
 
-.modal-mask { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 1000; backdrop-filter: blur(6px); }
-.modal-box { background: var(--bg); width: 440px; padding: 52px; border-left: 3px solid #C8392B; animation: pageFadeUp 0.25s ease; }
-.modal-title { font-size: 20px; font-weight: 700; color: var(--text); margin-bottom: 12px; }
-.modal-desc { font-size: 13px; color: var(--text-muted); line-height: 1.8; margin-bottom: 36px; }
+/* ── 弹窗 ── */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  backdrop-filter: blur(6px);
+}
+.modal-box {
+  background: var(--bg);
+  width: 440px;
+  padding: 52px;
+  border-left: 3px solid #C8392B;
+  animation: fadeUp 0.25s ease;
+}
+.modal-title {
+  font-family: 'Noto Serif SC', serif;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 12px;
+}
+.modal-desc {
+  font-size: 13px;
+  color: var(--text-muted, #999);
+  line-height: 1.8;
+  margin-bottom: 36px;
+}
 
 @media (max-width: 768px) {
   .login-left { display: none; }

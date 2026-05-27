@@ -9,5 +9,6 @@ router.post('/login', ctrl.login);
 router.post('/setup-class', requireAuth, ctrl.setupClass);
 router.post('/change-password', requireAuth, ctrl.changePassword);
 router.post('/resend-verification', ctrl.resendVerification);
+router.get('/login-logs', requireAuth, ctrl.loginLogs);
 
 module.exports = router;

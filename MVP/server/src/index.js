@@ -53,6 +53,7 @@ app.get('/api/health', (req, res) => {
 const authRouter = require('./routes/auth');
 const studentRouter = require('./routes/student');
 const studentsRouter = require('./routes/students');
+const usersRouter = require('./routes/users');
 const metricsRouter = require('./routes/metrics');
 const applicationsRouter = require('./routes/applications');
 const appealsRouter = require('./routes/appeals');
@@ -65,10 +66,15 @@ const uploadRouter = require('./routes/upload');
 
 // 公开路由（无需 auth 和 dbRouter）
 app.use('/api/auth', loginLimiter, authRouter);
-app.use('/api/student', studentRouter); // login 在 controller 内处理
+app.use('/api/student', studentRouter); // login 无中间件，change-password 路由内自带 auth+dbRouter
+
+// users 路由（MVP 精简，只有 classes）
+const { listClasses } = require('./controllers/authController');
+app.get('/api/users/classes', requireAuth, listClasses);
 
 // 需要 auth + dbRouter 的路由
 app.use('/api/students', requireAuth, dbRouter, studentsRouter);
+app.use('/api/users', requireAuth, dbRouter, usersRouter);
 app.use('/api/metrics', requireAuth, dbRouter, metricsRouter);
 app.use('/api/applications', requireAuth, dbRouter, applicationsRouter);
 app.use('/api/appeals', requireAuth, dbRouter, appealsRouter);

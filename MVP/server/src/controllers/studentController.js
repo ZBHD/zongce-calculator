@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const XLSX = require('xlsx');
+const { findStudentSlot, getPoolBySlotId } = require('../config/dbManager');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_EXPIRES = '7d';
@@ -24,12 +25,18 @@ async function login(req, res) {
       return res.status(400).json({ success: false, message: '请输入学号和密码' });
     }
 
-    const slotId = req.user?.slot_id || req.body.slot_id;
+    // 通过学号自动查找所属 slot 数据库
+    const slotId = await findStudentSlot(student_id);
     if (!slotId) {
-      return res.status(400).json({ success: false, message: '缺少数据库信息' });
+      return res.status(401).json({ success: false, message: '学号或密码错误' });
     }
 
-    const [[student]] = await req.db.query(
+    const db = await getPoolBySlotId(slotId);
+    if (!db) {
+      return res.status(500).json({ success: false, message: '数据库连接失败' });
+    }
+
+    const [[student]] = await db.query(
       'SELECT * FROM students WHERE student_id = ?', [student_id]
     );
     if (!student) {

@@ -10,7 +10,7 @@ const JWT_EXPIRES = '7d';
 function signCommitteeToken(user) {
   const jti = crypto.randomUUID();
   return jwt.sign(
-    { id: user.id, email: user.email, role: 'committee', slot_id: user.slot_id, jti },
+    { id: user.id, email: user.email, role: 'class_committee', slot_id: user.slot_id, jti },
     JWT_SECRET,
     { algorithm: 'HS256', issuer: 'zongce-server', expiresIn: JWT_EXPIRES }
   );
@@ -48,39 +48,38 @@ async function register(req, res) {
       return res.status(409).json({ success: false, message: '该邮箱已注册' });
     }
 
-    // 分配数据库 slot
     const hashed = await bcrypt.hash(password, 10);
-    const slotId = await assignSlot(0); // 先分配，拿到 slotId
+
+    // 先创建用户（slot_id 暂时为 0）
+    const [result] = await masterPool.query(
+      `INSERT INTO committee_users (email, password, name, school, slot_id, is_verified, is_first_login)
+       VALUES (?, ?, ?, ?, 0, 1, 1)`,
+      [email, hashed, name, school]
+    );
+    const userId = result.insertId;
+
+    // 分配数据库 slot（现在 userId 已存在）
+    const slotId = await assignSlot(userId);
 
     // 获取 db_name 用于建表
     const [[slot]] = await masterPool.query('SELECT db_name FROM db_pool WHERE id = ?', [slotId]);
 
-    // 在主库创建用户
-    const [result] = await masterPool.query(
-      `INSERT INTO committee_users (email, password, name, school, slot_id, is_verified, is_first_login)
-       VALUES (?, ?, ?, ?, ?, 0, 1)`,
-      [email, hashed, name, school, slotId]
-    );
-    const userId = result.insertId;
-
-    // 更新 slot 的 assigned_to
-    await masterPool.query('UPDATE db_pool SET assigned_to = ? WHERE id = ?', [userId, slotId]);
+    // 更新用户的 slot_id
+    await masterPool.query('UPDATE committee_users SET slot_id = ? WHERE id = ?', [slotId, userId]);
 
     // 在 slot 库中建表 + 插入默认数据
     await initSlotTables(slot.db_name);
 
-    // 生成验证 token
-    const verifyToken = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24小时
-    await masterPool.query(
-      'INSERT INTO verification_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
-      [userId, verifyToken, expiresAt]
-    );
+    // TODO: 邮箱验证功能（暂未启用）
+    // const verifyToken = crypto.randomBytes(32).toString('hex');
+    // const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    // await masterPool.query(
+    //   'INSERT INTO verification_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
+    //   [userId, verifyToken, expiresAt]
+    // );
+    // await sendVerificationEmail(email, verifyToken);
 
-    // 发送验证邮件
-    await sendVerificationEmail(email, verifyToken);
-
-    res.status(201).json({ success: true, message: '注册成功，请查收验证邮件' });
+    res.status(201).json({ success: true, message: '注册成功，请登录' });
   } catch (e) {
     console.error('[register]', e);
     res.status(500).json({ success: false, message: e.message });
@@ -130,9 +129,10 @@ async function login(req, res) {
       return res.status(401).json({ success: false, message: '邮箱或密码错误' });
     }
 
-    if (!user.is_verified) {
-      return res.status(403).json({ success: false, message: '请先验证邮箱后再登录' });
-    }
+    // TODO: 邮箱验证检查（暂未启用）
+    // if (!user.is_verified) {
+    //   return res.status(403).json({ success: false, message: '请先验证邮箱后再登录' });
+    // }
 
     const token = signCommitteeToken(user);
 
@@ -146,7 +146,7 @@ async function login(req, res) {
         name: user.name,
         school: user.school,
         class_name: user.class_name,
-        role: 'committee',
+        role: 'class_committee',
         is_first_login: user.is_first_login === 1,
       },
     });
@@ -250,4 +250,30 @@ async function resendVerification(req, res) {
   }
 }
 
-module.exports = { register, verify, login, setupClass, changePassword, resendVerification };
+// GET /api/auth/login-logs
+async function loginLogs(req, res) {
+  try {
+    const userId = req.user?.id;
+    const [rows] = await masterPool.query(
+      'SELECT id, ip, user_agent, created_at FROM login_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT 20',
+      [userId]
+    );
+    res.json({ success: true, data: rows });
+  } catch (e) {
+    res.json({ success: true, data: [] });
+  }
+}
+
+// GET /api/auth/classes
+async function listClasses(req, res) {
+  try {
+    const [rows] = await masterPool.query(
+      "SELECT DISTINCT class_name FROM committee_users WHERE class_name IS NOT NULL AND class_name != ''"
+    );
+    res.json({ success: true, data: rows.map(r => r.class_name) });
+  } catch (e) {
+    res.json({ success: true, data: [] });
+  }
+}
+
+module.exports = { register, verify, login, setupClass, changePassword, resendVerification, loginLogs, listClasses };

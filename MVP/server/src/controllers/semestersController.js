@@ -59,4 +59,14 @@ async function remove(req, res) {
   }
 }
 
-module.exports = { list, create, update, remove };
+// GET /api/semesters/active
+async function active(req, res) {
+  try {
+    const [[row]] = await req.db.query('SELECT * FROM semesters WHERE is_active = 1 LIMIT 1');
+    res.json({ success: true, data: row || null });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+module.exports = { list, create, update, remove, active };

@@ -39,4 +39,16 @@ async function remove(req, res) {
   }
 }
 
-module.exports = { list, create, remove };
+// GET /api/announcements/all — 管理端获取全部公告
+async function listAll(req, res) {
+  try {
+    const [rows] = await req.db.query(
+      'SELECT * FROM announcements ORDER BY priority DESC, created_at DESC'
+    );
+    res.json({ success: true, data: rows });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+module.exports = { list, create, remove, listAll };

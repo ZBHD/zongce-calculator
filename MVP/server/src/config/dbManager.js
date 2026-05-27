@@ -104,4 +104,30 @@ async function initSlotTables(dbName) {
   console.log(`[initSlotTables] ${dbName} 初始化完成`);
 }
 
-module.exports = { masterPool, getPool, getPoolBySlotId, ensurePool, assignSlot, initSlotTables };
+// 在所有已分配的 slot 库中查找学生（用于学生登录）
+const studentSlotCache = {};  // student_id -> slot_id
+
+async function findStudentSlot(studentId) {
+  if (studentSlotCache[studentId]) return studentSlotCache[studentId];
+
+  const [slots] = await masterPool.query(
+    "SELECT id, db_name FROM db_pool WHERE status='assigned'"
+  );
+  for (const slot of slots) {
+    try {
+      const pool = getPool(slot.db_name);
+      const [[row]] = await pool.query(
+        'SELECT id FROM students WHERE student_id = ? LIMIT 1', [studentId]
+      );
+      if (row) {
+        studentSlotCache[studentId] = slot.id;
+        return slot.id;
+      }
+    } catch (e) {
+      // 表不存在等情况，跳过
+    }
+  }
+  return null;
+}
+
+module.exports = { masterPool, getPool, getPoolBySlotId, ensurePool, assignSlot, initSlotTables, findStudentSlot };
