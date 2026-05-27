@@ -212,3 +212,7 @@
 - 思想素养基础分改名，隐藏不需要附件的上传按钮
 - 修复课程平均分二次提交被要求重新输入
 - 修复二次提交覆盖已有申报记录
+
+
+## Community
+Enjoy AI in [LINUX.DO](https://linux.do) community!
