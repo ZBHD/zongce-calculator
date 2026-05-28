@@ -39,6 +39,10 @@ const routes = [
   { path: '/committee/semesters', component: Home, meta: { requiresAuth: true, panel: 'committee-semesters' } },
   { path: '/committee/standards', component: Home, meta: { requiresAuth: true, panel: 'committee-standards' } },
   { path: '/committee/progress', component: Home, meta: { requiresAuth: true, panel: 'committee-progress' } },
+  { path: '/committee/welcome', component: Home, meta: { requiresAuth: true, panel: 'committee-welcome' } },
+  { path: '/committee/submission', component: Home, meta: { requiresAuth: true, panel: 'committee-submission' } },
+  { path: '/committee/applications', component: Home, meta: { requiresAuth: true, panel: 'committee-applications' } },
+  { path: '/committee/simulate', component: Home, meta: { requiresAuth: true, panel: 'committee-simulate' } },
 
   // 学生端
   { path: '/student/welcome', component: Home, meta: { requiresAuth: true, panel: 'welcome' } },

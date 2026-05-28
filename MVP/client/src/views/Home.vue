@@ -849,11 +849,13 @@ onUnmounted(() => { if (durationTimer) clearInterval(durationTimer) })
 
       <!-- 指标管理 -->
       <MetricsManage v-else-if="activeMenu === 'metrics' && isAdmin" />
+      <MetricsManage v-else-if="activeMenu === 'committee-metrics'" />
       <MetricsManage v-else-if="activeMenu === 'school-metrics'" />
       <MetricsManage v-else-if="activeMenu === 'college-metrics'" />
 
       <!-- 学期管理 -->
       <SemesterManage v-else-if="activeMenu === 'semesters' && isAdmin" />
+      <SemesterManage v-else-if="activeMenu === 'committee-semesters'" />
       <SemesterManage v-else-if="activeMenu === 'school-semesters'" />
 
       <!-- 班委填报（班委也是学生） -->

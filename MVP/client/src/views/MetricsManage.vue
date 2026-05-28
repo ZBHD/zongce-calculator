@@ -124,8 +124,21 @@ function toggleExpand(id) {
   else expandedKeys.value.add(id)
 }
 
-function openAdd(parentId = null) {
-  form.value = { id: null, parent_id: parentId || '', name: '', score: '', score_type: 'fixed', score_config: '', description: '' }
+function openAdd(parentNode = null) {
+  let parentId = null
+  let nodeType = 'category'
+  let level = 1
+  if (parentNode) {
+    parentId = parentNode.id
+    if (parentNode.node_type === 'category' && parentNode.level === 1) {
+      nodeType = 'category'
+      level = 2
+    } else {
+      nodeType = 'metric'
+      level = 0
+    }
+  }
+  form.value = { id: null, parent_id: parentId || '', name: '', score: '', score_type: 'fixed', score_config: '', description: '', node_type: nodeType, level }
   dialogMode.value = 'add'
   dialogVisible.value = true
 }
@@ -138,7 +151,9 @@ function openEdit(node) {
     score: node.score ?? '',
     score_type: node.score_type || 'fixed',
     score_config: node.score_config ? (typeof node.score_config === 'string' ? node.score_config : JSON.stringify(node.score_config, null, 2)) : '',
-    description: node.description || ''
+    description: node.description || '',
+    node_type: node.node_type || 'metric',
+    level: node.level || 0
   }
   dialogMode.value = 'edit'
   dialogVisible.value = true
@@ -154,7 +169,8 @@ async function saveMetric() {
       score: form.value.score === '' ? null : Number(form.value.score),
       score_type: form.value.score_type,
       description: form.value.description,
-      score_config: form.value.score_config ? JSON.parse(form.value.score_config) : null
+      score_config: form.value.score_config ? JSON.parse(form.value.score_config) : null,
+      node_type: form.value.node_type
     }
     if (dialogMode.value === 'add') {
       await ax.post('/metrics', payload)
@@ -173,7 +189,7 @@ async function saveMetric() {
 async function deleteMetric(node) {
   await ElMessageBox.confirm(`确定删除「${node.name}」吗？若有子项将一并删除。`, '删除确认', { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' })
   try {
-    await ax.delete(`/metrics/${node.id}`)
+    await ax.delete(`/metrics/${node.id}?node_type=${node.node_type || 'metric'}`)
     ElMessage.success('已删除')
     fetchTree()
   } catch (e) { ElMessage.error(e.response?.data?.message || '删除失败') }
@@ -217,7 +233,7 @@ function flatParentOptions(nodes, depth = 0) {
             <span v-if="l1.score != null" class="node-score">{{ l1.score }}分</span>
           </div>
           <div class="row-ops">
-            <button class="op-btn" @click="openAdd(l1.id)">+ 子项</button>
+            <button class="op-btn" @click="openAdd(l1)">+ 子项</button>
             <button class="op-btn" @click="openEdit(l1)">编辑</button>
             <button class="op-btn danger" @click="deleteMetric(l1)">删除</button>
           </div>
@@ -234,7 +250,7 @@ function flatParentOptions(nodes, depth = 0) {
                 <span class="node-type">{{ l2.score_type }}</span>
               </div>
               <div class="row-ops">
-                <button class="op-btn" @click="openAdd(l2.id)">+ 子项</button>
+                <button class="op-btn" @click="openAdd(l2)">+ 子项</button>
                 <button class="op-btn" @click="openEdit(l2)">编辑</button>
                 <button class="op-btn danger" @click="deleteMetric(l2)">删除</button>
               </div>

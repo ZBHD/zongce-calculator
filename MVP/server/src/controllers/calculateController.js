@@ -66,4 +66,39 @@ async function calculate(req, res) {
   }
 }
 
-module.exports = { calculate };
+// GET /api/calculate/from-db/:userId/:semesterId - 读取已保存的综测分数
+async function fromDb(req, res) {
+  try {
+    const userId = req.params.userId;
+    const semesterId = req.params.semesterId;
+
+    const [[summary]] = await req.db.query(
+      'SELECT academic_score, moral_score, physical_score, total_score FROM score_summaries WHERE user_id = ? AND semester_id = ?',
+      [userId, semesterId]
+    );
+
+    if (!summary) {
+      return res.json({ success: true, data: { academic: 0, moral: 0, physical: 0, total: 0, approvedCount: 0 } });
+    }
+
+    const [[{ cnt }]] = await req.db.query(
+      "SELECT COUNT(*) AS cnt FROM applications WHERE user_id = ? AND semester_id = ? AND status = 'approved'",
+      [userId, semesterId]
+    ).catch(() => [[{ cnt: 0 }]]);
+
+    res.json({
+      success: true,
+      data: {
+        academic: Number(summary.academic_score),
+        moral: Number(summary.moral_score),
+        physical: Number(summary.physical_score),
+        total: Number(summary.total_score),
+        approvedCount: cnt || 0,
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ success: false, message: e.message });
+  }
+}
+
+module.exports = { calculate, fromDb };

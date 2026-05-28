@@ -72,6 +72,9 @@ app.use('/api/student', studentRouter); // login 无中间件，change-password 
 const { listClasses } = require('./controllers/authController');
 app.get('/api/users/classes', requireAuth, listClasses);
 
+// MVP 空接口（完整版前端组件调用，MVP 不需要）
+app.get('/api/colleges', requireAuth, (req, res) => res.json({ success: true, data: [] }));
+
 // 需要 auth + dbRouter 的路由
 app.use('/api/students', requireAuth, dbRouter, studentsRouter);
 app.use('/api/users', requireAuth, dbRouter, usersRouter);
