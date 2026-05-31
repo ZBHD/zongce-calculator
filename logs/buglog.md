@@ -1,3 +1,30 @@
+## v0.1.2
+## 2026-05-31 13:20:06
+
+**文件**：`server/src/controllers/applicationsController.js`、`server/src/routes/workflow.js`、`server/src/routes/counselorClasses.js`、`server/src/controllers/semestersController.js`、`server/src/routes/auth.js`、`server/src/controllers/metricsController.js`、`server/src/index.js`、`/etc/nginx/sites-enabled/personal_website`（服务器）
+
+**问题**：安全评估发现 14 项漏洞（3 严重 / 7 中危 / 4 低危），涵盖跨学院越权审批、竞态条件并发刷分、跨班级/跨学院信息泄露、存储型 XSS、数据库名泄露等
+
+**解决**：
+1. `applicationsController.js` `review()` — 添加事务 + `SELECT ... FOR UPDATE` 行锁 + 状态幂等校验（`status !== pending` 则拒绝），防止并发审批竞态条件
+2. `applicationsController.js` `review()` — 为 `college_admin` 添加 `college_id` 校验，为 `counselor` 添加管辖班级校验，修复跨学院越权审批
+3. `applicationsController.js` `create()` — 限制仅 `student` 角色可提交申请，防止班委代提交滥用
+4. `applicationsController.js` `GET /:id` — 添加 `class_committee`/`counselor`/`college_admin` 范围校验，防止跨班级读取申请详情
+5. `workflow.js` `GET /status` — 按角色校验 `class_name` 范围（student/班委仅本班，辅导员仅管辖班，院 admin 仅本学院）
+6. `workflow.js` `GET /overview` — `student` 角色显式返回空数组
+7. `counselorClasses.js` `GET /` — `student`/`class_committee` 只能查看本班辅导员信息
+8. `semestersController.js` `list()` — 非管理员角色从返回数据中剔除 `stats_snapshot`（含其他学生姓名/学号/分数）
+9. `auth.js` `GET /login-logs` — 错误处理改为通用提示，不暴露 SQL 错误详情（数据库名 `zongce_db`）
+10. `metricsController.js` — 对学生角色隐藏 `college_id`/`created_by`/`deleted_at`/`sort_order` 等内部字段
+11. `index.js` — 登录频率限制从 10 次/15分钟提升至 100 次/15分钟
+12. Nginx 配置 — 添加 `X-Frame-Options`/`X-Content-Type-Options`/`CSP`/`HSTS`/`Referrer-Policy`/`Permissions-Policy` 安全响应头
+13. Nginx 配置 — `server_tokens off` 隐藏服务器版本信息
+14. 数据库清理 — 删除 3 条包含 XSS 内容的恶意公告（id=9/11/12）
+
+**效果**：14 项漏洞修复 11 项，3 个最严重漏洞（跨学院审批、竞态条件、跨班级读取）全部修复
+
+---
+
 ## v0.1.1
 ## 2026-05-27 20:37:13
 

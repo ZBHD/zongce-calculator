@@ -4,6 +4,13 @@ const pool = require('../config/db');
 async function list(req, res) {
   try {
     const [rows] = await pool.query('SELECT * FROM semesters ORDER BY id DESC');
+    // 安全修复：非管理员角色不返回 stats_snapshot（含其他学生姓名、学号、分数等隐私数据）
+    const role = req.user?.role || '';
+    if (!['school_admin', 'college_admin'].includes(role)) {
+      for (const row of rows) {
+        delete row.stats_snapshot;
+      }
+    }
     res.json({ success: true, data: rows });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });

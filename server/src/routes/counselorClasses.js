@@ -9,7 +9,7 @@ const upload = multer({ storage: multer.memoryStorage() });
 router.use(requireAuth);
 
 // GET /api/counselor-classes - 查询辅导员-班级关联
-// school_admin 可查全部，counselor 只能查自己
+// school_admin 可查全部，counselor 只能查自己，student/class_committee 只能查本班
 router.get('/', async (req, res) => {
   try {
     const { counselor_id } = req.query;
@@ -22,6 +22,13 @@ router.get('/', async (req, res) => {
       const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
       const callerCollegeId = caller?.college_id ?? req.user.college_id;
       conditions.push('cc.college_id = ?'); values.push(callerCollegeId);
+    } else if (req.user.role === 'student' || req.user.role === 'class_committee') {
+      // 安全修复：学生和班委只能查看自己班级的辅导员信息
+      if (req.user.class_name) {
+        conditions.push('cc.class_name = ?'); values.push(req.user.class_name);
+      } else {
+        return res.json({ success: true, data: [] });
+      }
     } else if (counselor_id) {
       conditions.push('cc.counselor_id = ?'); values.push(counselor_id);
     }

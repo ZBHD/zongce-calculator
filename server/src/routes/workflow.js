@@ -24,13 +24,41 @@ async function getOrCreateWorkflow(semester_id, class_name) {
 }
 
 // GET /api/workflow/status?semester_id=&class_name=
-// 查询班级当前工作流阶段（班委/辅导员/院学工办/校学工办均可查询自己范围内的）
+// 查询班级当前工作流阶段（按角色范围校验，防止跨班级信息泄露）
 router.get('/status', async (req, res) => {
   try {
     const { semester_id, class_name } = req.query;
     if (!semester_id || !class_name) {
       return res.status(400).json({ success: false, message: '缺少 semester_id 或 class_name' });
     }
+
+    // 安全修复：校验调用者是否有权查看该班级的工作流状态
+    const role = req.user.role;
+    if (role === 'student' || role === 'class_committee') {
+      if (class_name !== req.user.class_name) {
+        return res.status(403).json({ success: false, message: '只能查看自己班级的工作流状态' });
+      }
+    } else if (role === 'counselor') {
+      const [[cc]] = await pool.query(
+        'SELECT id FROM counselor_classes WHERE counselor_id=? AND class_name=?',
+        [req.user.id, class_name]
+      );
+      if (!cc) {
+        return res.status(403).json({ success: false, message: '只能查看管辖班级的工作流状态' });
+      }
+    } else if (role === 'college_admin') {
+      const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+      const callerCollegeId = caller?.college_id ?? req.user.college_id;
+      const [[classUser]] = await pool.query(
+        'SELECT college_id FROM users WHERE class_name=? AND college_id IS NOT NULL LIMIT 1',
+        [class_name]
+      );
+      if (!classUser || classUser.college_id !== callerCollegeId) {
+        return res.status(403).json({ success: false, message: '只能查看本学院班级的工作流状态' });
+      }
+    }
+    // school_admin 不限制
+
     const wf = await getOrCreateWorkflow(semester_id, class_name);
     res.json({ success: true, data: wf });
   } catch (e) {
@@ -47,7 +75,10 @@ router.get('/overview', async (req, res) => {
     const role = req.user.role;
     let classes = [];
 
-    if (role === 'class_committee') {
+    // 安全修复：student 角色无权查看工作流总览，直接返回空
+    if (role === 'student') {
+      return res.json({ success: true, data: [] });
+    } else if (role === 'class_committee') {
       classes = [req.user.class_name];
     } else if (role === 'counselor') {
       const [rows] = await pool.query(

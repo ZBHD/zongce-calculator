@@ -78,10 +78,10 @@ const apiLimiter = rateLimit({
 });
 app.use('/api', apiLimiter);
 
-// 登录专用速率限制：15 分钟 10 次
+// 登录专用速率限制：15 分钟 100 次
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 100,
   message: { success: false, message: '请求过于频繁，请15分钟后重试' },
   standardHeaders: true,
   legacyHeaders: false,

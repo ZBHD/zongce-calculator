@@ -24,6 +24,18 @@ async function checkBatchPermission(pool, ids, role, collegeId) {
   return { ok: true };
 }
 
+// 安全修复：学生角色隐藏的内部字段
+const STUDENT_HIDDEN_FIELDS = ['college_id', 'created_by', 'deleted_at', 'sort_order'];
+
+// 过滤指标字段，学生只看到必要的公开信息
+function filterMetricForStudent(m) {
+  const filtered = { ...m };
+  for (const field of STUDENT_HIDDEN_FIELDS) {
+    delete filtered[field];
+  }
+  return filtered;
+}
+
 // GET /api/metrics - 获取指标（含分类树，按学院过滤）
 async function listWithCategories(req, res) {
   try {
@@ -36,14 +48,18 @@ async function listWithCategories(req, res) {
       `SELECT m.* FROM metrics m WHERE m.is_active = 1${filter.sql} ORDER BY m.sort_order`,
       filter.params
     );
+    // 安全修复：对学生角色过滤内部字段
+    const isStudent = !['school_admin', 'college_admin', 'counselor', 'class_committee'].includes(role);
+    const filteredMetrics = isStudent ? metrics.map(filterMetricForStudent) : metrics;
+
     // 构建树结构，只保留有指标的分类
-    const catIdsWithMetrics = new Set(metrics.map(m => m.category_id));
+    const catIdsWithMetrics = new Set(filteredMetrics.map(m => m.category_id));
     const l1 = cats.filter(c => c.level === 1).map(c => {
       const l2List = cats.filter(c2 => c2.parent_id === c.id && catIdsWithMetrics.has(c2.id));
       return {
         ...c,
         children: l2List.map(c2 => {
-          const l2Metrics = metrics.filter(m => m.category_id === c2.id);
+          const l2Metrics = filteredMetrics.filter(m => m.category_id === c2.id);
           return { ...c2, metrics: l2Metrics, children: l2Metrics };
         }),
       };
@@ -62,7 +78,7 @@ async function simpleList(req, res) {
     const role = req.user?.role || '';
     const filter = buildCollegeFilter(collegeId, role);
     const [rows] = await pool.query(
-      `SELECT m.id, m.name, m.category_id, m.score_type, m.score_value, m.is_active, m.created_at FROM metrics m WHERE m.is_active = 1${filter.sql} ORDER BY m.sort_order`,
+      `SELECT m.id, m.name, m.category_id, m.score_type, m.score_value, m.max_score, m.is_deduction, m.is_one_time, m.requires_proof, m.description, m.is_active, m.created_at FROM metrics m WHERE m.is_active = 1${filter.sql} ORDER BY m.sort_order`,
       filter.params
     );
     res.json({ success: true, data: rows });

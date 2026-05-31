@@ -62,7 +62,8 @@ async function list(req, res) {
 async function get(req, res) {
   try {
     const [rows] = await pool.query(
-      `SELECT a.*, u.name AS student_name, u.student_id, m.name AS metric_name
+      `SELECT a.*, u.name AS student_name, u.student_id, u.class_name AS student_class, u.college_id AS student_college_id,
+              m.name AS metric_name
        FROM applications a
        JOIN users u ON a.user_id = u.id
        JOIN metrics m ON a.metric_id = m.id
@@ -70,10 +71,35 @@ async function get(req, res) {
       [req.params.id]
     );
     if (!rows.length) return res.status(404).json({ success: false, message: '记录不存在' });
-    const isOwner = String(rows[0].user_id) === String(req.user.id);
-    const isPrivileged = ['school_admin', 'college_admin', 'counselor', 'class_committee'].includes(req.user.role);
-    if (!isOwner && !isPrivileged) return res.status(403).json({ success: false, message: '权限不足' });
-    res.json({ success: true, data: rows[0] });
+    const app = rows[0];
+    const isOwner = String(app.user_id) === String(req.user.id);
+    if (!isOwner) {
+      // 安全修复：按角色校验管辖范围，防止跨班级/跨学院读取
+      const role = req.user.role;
+      if (role === 'class_committee') {
+        if (app.student_class !== req.user.class_name) {
+          return res.status(403).json({ success: false, message: '只能查看本班学生的申请' });
+        }
+      } else if (role === 'counselor') {
+        const [[cc]] = await pool.query(
+          'SELECT id FROM counselor_classes WHERE counselor_id=? AND class_name=?',
+          [req.user.id, app.student_class]
+        );
+        if (!cc) return res.status(403).json({ success: false, message: '只能查看管辖班级学生的申请' });
+      } else if (role === 'college_admin') {
+        const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+        const callerCollegeId = caller?.college_id ?? req.user.college_id;
+        if (app.student_college_id !== callerCollegeId) {
+          return res.status(403).json({ success: false, message: '只能查看本学院学生的申请' });
+        }
+      } else if (role !== 'school_admin') {
+        return res.status(403).json({ success: false, message: '权限不足' });
+      }
+    }
+    // 返回时移除内部字段
+    delete app.student_class;
+    delete app.student_college_id;
+    res.json({ success: true, data: app });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -82,6 +108,10 @@ async function get(req, res) {
 // POST /api/applications - 学生提交申请
 async function create(req, res) {
   try {
+    // 安全修复：仅 student 角色可提交申请，防止班委代提交滥用
+    if (req.user.role !== 'student') {
+      return res.status(403).json({ success: false, message: '仅学生角色可提交申请' });
+    }
     const { semester_id, metric_id, score_claimed, remark, attachment_urls, extra_data } = req.body;
     // 防御性解析：如果前端发送了 JSON 字符串，先解析
     let attachmentUrls = attachment_urls;
@@ -160,9 +190,15 @@ async function review(req, res) {
       return res.status(400).json({ success: false, message: 'status 必须为 approved 或 rejected' });
     }
 
-    // 驳回时 score_approved 置为 NULL，通过时若未传则回退到 score_claimed
-    const [appBase] = await pool.query('SELECT score_claimed, user_id FROM applications WHERE id=?', [req.params.id]);
-    if (!appBase.length) return res.status(404).json({ success: false, message: '记录不存在' });
+    // 安全修复：使用事务 + 行锁防止竞态条件（并发审批）
+    const conn = await pool.getConnection();
+    await conn.beginTransaction();
+    try {
+    // SELECT ... FOR UPDATE 加行锁，防止并发审批
+    const [appBase] = await conn.query('SELECT score_claimed, user_id, status FROM applications WHERE id=? FOR UPDATE', [req.params.id]);
+    if (!appBase.length) { await conn.rollback(); conn.release(); return res.status(404).json({ success: false, message: '记录不存在' }); }
+    // 幂等性校验：只能审批 pending 状态的申请
+    if (appBase[0].status !== 'pending') { await conn.rollback(); conn.release(); return res.status(409).json({ success: false, message: `该申请已处于「${appBase[0].status}」状态，无法重复审批` }); }
 
     // 班委不可自审：class_committee 不能审核自己提交的申报
     if (req.user.role === 'class_committee' && String(appBase[0].user_id) === String(req.user.id)) {
@@ -176,6 +212,35 @@ async function review(req, res) {
       );
       if (!appUser || appUser.class_name !== req.user.class_name) {
         return res.status(403).json({ success: false, message: '只能审核本班学生的申报' });
+      }
+    }
+    // 安全修复：院学工办只能审核本学院学生的申报（修复跨学院越权审批漏洞）
+    if (req.user.role === 'college_admin') {
+      const [[caller]] = await pool.query('SELECT college_id FROM users WHERE id=?', [req.user.id]);
+      const callerCollegeId = caller?.college_id ?? req.user.college_id;
+      const [[appCollege]] = await pool.query(
+        'SELECT u.college_id FROM applications a JOIN users u ON a.user_id=u.id WHERE a.id=?',
+        [req.params.id]
+      );
+      if (!appCollege || appCollege.college_id !== callerCollegeId) {
+        return res.status(403).json({ success: false, message: '只能审核本学院学生的申报' });
+      }
+    }
+    // 安全修复：辅导员只能审核管辖班级学生的申报
+    if (req.user.role === 'counselor') {
+      const [[appUser]] = await pool.query(
+        'SELECT u.class_name FROM applications a JOIN users u ON a.user_id=u.id WHERE a.id=?',
+        [req.params.id]
+      );
+      if (!appUser) {
+        return res.status(404).json({ success: false, message: '申请记录不存在' });
+      }
+      const [[cc]] = await pool.query(
+        'SELECT id FROM counselor_classes WHERE counselor_id=? AND class_name=?',
+        [req.user.id, appUser.class_name]
+      );
+      if (!cc) {
+        return res.status(403).json({ success: false, message: '只能审核管辖班级学生的申报' });
       }
     }
     let finalScore = status === 'rejected' ? null : ((rawScore !== undefined && rawScore !== null) ? rawScore : appBase[0].score_claimed);
@@ -259,15 +324,22 @@ async function review(req, res) {
       }
     }
 
-    await pool.query(
+    await conn.query(
       'UPDATE applications SET status=?, score_approved=?, review_remark=?, reviewer_id=?, reviewed_at=NOW() WHERE id=?',
       [status, finalScore, review_remark, reviewer_id, req.params.id]
     );
-    await pool.query(
+    await conn.query(
       'INSERT INTO application_logs (application_id, status, comment, operator_id) VALUES (?, ?, ?, ?)',
       [req.params.id, status, review_remark || null, reviewer_id]
     );
+    await conn.commit();
+    conn.release();
     res.json({ success: true, score_approved: finalScore, warnings });
+    } catch (innerErr) {
+      await conn.rollback().catch(() => {});
+      conn.release();
+      throw innerErr;
+    }
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }

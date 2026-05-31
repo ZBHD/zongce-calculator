@@ -27,7 +27,9 @@ router.get('/login-logs', requireAuth, async (req, res) => {
     );
     res.json({ success: true, data: rows });
   } catch (e) {
-    res.status(500).json({ success: false, message: e.message });
+    // 安全修复：不暴露 SQL 错误详情（如数据库名 zongce_db），返回通用错误提示
+    console.error('[login-logs] 查询失败:', e.message);
+    res.status(500).json({ success: false, message: '获取登录记录失败' });
   }
 });
 
