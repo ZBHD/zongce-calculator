@@ -43,6 +43,19 @@ async function fetchList() {
 
 onMounted(fetchList)
 
+function formatDateOnly(val) {
+  if (!val) return ''
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) return val
+  const parsed = new Date(val)
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear()
+    const m = String(parsed.getMonth() + 1).padStart(2, '0')
+    const d = String(parsed.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+  return String(val).slice(0, 10)
+}
+
 function openAdd() {
   form.value = { id: null, name: '', start_date: '', end_date: '', submit_deadline: '' }
   dialogMode.value = 'add'
@@ -53,9 +66,9 @@ function openEdit(row) {
   form.value = {
     id: row.id,
     name: row.name,
-    start_date: row.start_date ? row.start_date.slice(0, 10) : '',
-    end_date: row.end_date ? row.end_date.slice(0, 10) : '',
-    submit_deadline: row.submit_deadline ? row.submit_deadline.slice(0, 10) : ''
+    start_date: formatDateOnly(row.start_date),
+    end_date: formatDateOnly(row.end_date),
+    submit_deadline: formatDateOnly(row.submit_deadline)
   }
   dialogMode.value = 'edit'
   dialogVisible.value = true
@@ -130,9 +143,9 @@ async function activateSemester(row) {
   try {
     await ax.put(`/semesters/${row.id}`, {
       name: row.name,
-      start_date: row.start_date ? row.start_date.slice(0, 10) : null,
-      end_date: row.end_date ? row.end_date.slice(0, 10) : null,
-      submit_deadline: row.submit_deadline ? row.submit_deadline.slice(0, 10) : null,
+      start_date: formatDateOnly(row.start_date) || null,
+      end_date: formatDateOnly(row.end_date) || null,
+      submit_deadline: formatDateOnly(row.submit_deadline) || null,
       is_active: 1
     })
     ElMessage.success(`「${row.name}」已激活`)
@@ -218,19 +231,19 @@ async function archiveSemester(row) {
             <div class="sm-date-item">
               <span class="sm-date-icon">▷</span>
               <span class="sm-date-label">开始</span>
-              <span class="sm-date-val">{{ row.start_date ? row.start_date.slice(0,10) : '—' }}</span>
+              <span class="sm-date-val">{{ formatDateOnly(row.start_date) || '—' }}</span>
             </div>
             <div class="sm-date-sep">·</div>
             <div class="sm-date-item">
               <span class="sm-date-icon">◁</span>
               <span class="sm-date-label">结束</span>
-              <span class="sm-date-val">{{ row.end_date ? row.end_date.slice(0,10) : '—' }}</span>
+              <span class="sm-date-val">{{ formatDateOnly(row.end_date) || '—' }}</span>
             </div>
             <div class="sm-date-sep">·</div>
             <div class="sm-date-item">
               <span class="sm-date-icon">⊘</span>
               <span class="sm-date-label">截止</span>
-              <span class="sm-date-val">{{ row.submit_deadline ? row.submit_deadline.slice(0,10) : '—' }}</span>
+              <span class="sm-date-val">{{ formatDateOnly(row.submit_deadline) || '—' }}</span>
             </div>
           </div>
         </div>

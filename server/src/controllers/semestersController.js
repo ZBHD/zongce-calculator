@@ -1,8 +1,31 @@
 const pool = require('../config/db');
 const { recordAudit } = require('../services/auditLogger');
 
+function formatDateOnly(val) {
+  if (!val) return val;
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) return val;
+  const parsed = new Date(val);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return String(val).slice(0, 10);
+}
+
 function sanitizeSemesterForRole(row, role) {
   const copy = { ...row };
+  for (const field of ['start_date', 'end_date', 'submit_deadline']) {
+    if (copy[field]) copy[field] = formatDateOnly(copy[field]);
+  }
   // Snapshot contains student-level PII and is platform-operations data.
   if (role !== 'school_admin') delete copy.stats_snapshot;
   return copy;

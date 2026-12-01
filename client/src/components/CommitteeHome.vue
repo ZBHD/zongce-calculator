@@ -451,10 +451,10 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
 .ah-panel-sub { font-size: 11px; color: var(--text-muted, #aaa); margin-bottom: 8px; flex-shrink: 0; }
 .ah-panel-divider { height: 1px; background: var(--border); margin-bottom: 16px; }
 .ah-calendar { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
-.ah-cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: 4px; }
+.ah-cal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin-bottom: 4px; }
 .ah-cal-weekdays span { text-align: center; font-size: 9px; color: var(--text-muted); letter-spacing: 0.5px; padding: 2px 0; }
-.ah-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; flex: 1; }
-.ah-cal-cell { aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 3px; background: var(--bg-sub, #F5F4F0); font-size: 10px; position: relative; transition: background 0.15s, transform 0.15s ease; }
+.ah-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; align-content: start; width: 100%; }
+.ah-cal-cell { width: 100%; min-width: 0; aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 3px; background: var(--bg-sub, #F5F4F0); font-size: 10px; position: relative; transition: background 0.15s, transform 0.15s ease; }
 .ah-cal-cell:not(.empty):hover { transform: scale(1.18); z-index: 2; box-shadow: 0 2px 8px rgba(0,0,0,0.12); }
 .ah-cal-count { font-size: 8px; color: var(--text-muted); line-height: 1; display: none; }
 .ah-cal-cell:not(.empty):hover .ah-cal-date { display: none; }

@@ -339,4 +339,22 @@ describe('Round-2 Security & Logic Audit Regression Tests', () => {
     expect(sql).toMatch(/AND college_id=\?/);
     expect(params).toEqual([11, 12, 5]);
   });
+
+  test('11. semestersController.list formats Date objects as local YYYY-MM-DD without UTC shift', async () => {
+    pool.query.mockResolvedValueOnce([[{
+      id: 2,
+      name: '2026-2027学年第一学期',
+      start_date: new Date(2026, 7, 31, 0, 0, 0),
+      end_date: new Date(2027, 0, 14, 0, 0, 0),
+      submit_deadline: new Date(2026, 8, 30, 0, 0, 0),
+      stats_snapshot: '{"secret":1}',
+    }]]);
+    const res = createRes();
+    await semestersController.list({ user: { id: 1, role: 'student' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data[0].start_date).toBe('2026-08-31');
+    expect(res.body.data[0].end_date).toBe('2027-01-14');
+    expect(res.body.data[0].submit_deadline).toBe('2026-09-30');
+    expect(res.body.data[0].stats_snapshot).toBeUndefined();
+  });
 });

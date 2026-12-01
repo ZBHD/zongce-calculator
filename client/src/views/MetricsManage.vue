@@ -136,7 +136,8 @@ function toggleExpand(id) {
 }
 
 function openAdd(parentId = null) {
-  form.value = { id: null, parent_id: parentId || '', name: '', score: '', score_type: 'fixed', score_config: '', description: '' }
+  const defaultParent = parentId || flatParentOptions(tree.value)[0]?.value || ''
+  form.value = { id: null, parent_id: defaultParent, name: '', score: '', score_type: 'fixed', score_config: '', description: '' }
   dialogMode.value = 'add'
   dialogVisible.value = true
 }
@@ -157,6 +158,7 @@ function openEdit(node) {
 
 async function saveMetric() {
   if (!form.value.name) return ElMessage.warning('名称不能为空')
+  if (dialogMode.value === 'add' && !form.value.parent_id) return ElMessage.warning('请选择所属二级分类')
   saving.value = true
   try {
     const payload = {
@@ -190,11 +192,12 @@ async function deleteMetric(node) {
   } catch (e) { ElMessage.error(e.response?.data?.message || '删除失败') }
 }
 
-function flatParentOptions(nodes, depth = 0) {
+function flatParentOptions(nodes) {
   const opts = []
-  for (const n of nodes) {
-    opts.push({ value: n.id, label: '　'.repeat(depth) + n.name })
-    if (n.children?.length) opts.push(...flatParentOptions(n.children, depth + 1))
+  for (const l1 of nodes || []) {
+    for (const l2 of l1.children || []) {
+      opts.push({ value: l2.id, label: `${l1.name} / ${l2.name}` })
+    }
   }
   return opts
 }
@@ -240,7 +243,6 @@ function flatParentOptions(nodes, depth = 0) {
             <span v-if="l1.score != null" class="node-score">{{ l1.score }}分</span>
           </div>
           <div v-if="canWrite" class="row-ops">
-            <button class="op-btn" @click="openAdd(l1.id)">+ 子项</button>
             <button class="op-btn" @click="openEdit(l1)">编辑</button>
             <button class="op-btn danger" @click="deleteMetric(l1)">删除</button>
           </div>
@@ -290,9 +292,9 @@ function flatParentOptions(nodes, depth = 0) {
         <div class="modal-head">{{ dialogMode === 'add' ? '新增指标' : '编辑指标' }}</div>
         <div class="modal-body">
           <div class="form-row">
-            <label>所属分类（留空为顶级）</label>
+            <label>所属二级分类</label>
             <select v-model="form.parent_id" class="form-select">
-              <option value="">— 顶级 —</option>
+              <option value="" disabled>请选择二级分类</option>
               <option v-for="opt in flatParentOptions(tree)" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
           </div>

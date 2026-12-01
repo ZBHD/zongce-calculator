@@ -40,6 +40,10 @@ const {
   imageVisible.value = false
   currentImage.value = ''
 })
+const currentUser = readStoredUser()
+const isSelfApplication = computed(() =>
+  Boolean(current.value && currentUser.id && String(current.value.user_id) === String(currentUser.id))
+)
 const reviewRemark = ref('')
 const reviewing = ref(false)
 const approvedScore = ref(0)
@@ -695,11 +699,12 @@ async function postAnnouncement() {
             <textarea v-model="reviewRemark" class="remark-input" rows="3" placeholder="可填写审核意见或驳回原因…"></textarea>
           </div>
 
+          <div v-if="isSelfApplication" class="self-review-hint">不能审核自己提交的申报</div>
           <div class="action-row">
-            <button class="action-btn approve" :disabled="reviewing" @click="doReview('approved')">
+            <button class="action-btn approve" :disabled="reviewing || isSelfApplication" @click="doReview('approved')">
               {{ reviewing ? '…' : '通过' }}
             </button>
-            <button class="action-btn reject" :disabled="reviewing" @click="doReview('rejected')">
+            <button class="action-btn reject" :disabled="reviewing || isSelfApplication" @click="doReview('rejected')">
               {{ reviewing ? '…' : '驳回' }}
             </button>
           </div>
@@ -868,6 +873,7 @@ async function postAnnouncement() {
   transition: all 0.15s;
 }
 .score-reset:hover { border-color: var(--accent); color: var(--accent); }
+.self-review-hint { margin-bottom: 10px; padding: 8px 12px; border-radius: 6px; background: #FEF2F2; color: #C8392B; font-size: 12px; font-weight: 500; }
 .action-row { display: flex; gap: 12px; }
 .action-btn {
   flex: 1; padding: 13px 0; border: none;
