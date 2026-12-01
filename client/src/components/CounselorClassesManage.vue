@@ -14,14 +14,28 @@ const showForm = ref(false)
 const saving = ref(false)
 const importing = ref(false)
 
+async function fetchAllCounselors() {
+  const items = []
+  let page = 1
+  while (page <= 10) {
+    const res = await ax.get('/users', { params: { role: 'counselor', page, pageSize: 100 } })
+    const batch = res.data?.data || []
+    items.push(...batch)
+    const total = Number(res.data?.total || 0)
+    if (items.length >= total || batch.length < 100) break
+    page += 1
+  }
+  return items
+}
+
 async function fetchData() {
-  const [ccRes, usersRes, classRes] = await Promise.all([
+  const [ccRes, allCounselors, classRes] = await Promise.all([
     ax.get('/counselor-classes'),
-    ax.get('/users', { params: { role: 'counselor', pageSize: 200 } }),
+    fetchAllCounselors(),
     ax.get('/users/classes').catch(() => ({ data: { data: [] } }))
   ])
   list.value = ccRes.data.data || []
-  counselors.value = usersRes.data.data || []
+  counselors.value = allCounselors
   classes.value = classRes.data.data || []
 }
 async function save() {

@@ -423,7 +423,7 @@ async function saveClasses() {
               :indeterminate="selectedIds.length > 0 && selectedIds.length < list.length"
               @change="toggleSelectAll" />
           </th>
-          <th style="width:40px">#</th><th>学号</th><th>姓名</th><th>角色</th><th>班级</th><th>创建日期</th><th style="width:100px">操作</th>
+          <th style="width:40px">#</th><th>学号</th><th>姓名</th><th>角色</th><th>班级</th><th>创建日期</th><th style="min-width:136px; white-space:nowrap">操作</th>
         </tr></thead>
         <tbody>
           <tr v-for="(row, idx) in list" :key="row.id" class="um-row" :class="{ selected: selectedIds.includes(row.id) }">
@@ -545,7 +545,8 @@ async function saveClasses() {
   from { opacity: 0; transform: translateY(14px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-.um-page { padding: 40px 48px; background: var(--bg); min-height: 100vh; }
+.um-page { padding: 32px 36px; background: var(--bg); min-height: 100vh; }
+@media (max-width: 1360px) { .um-page { padding: 24px 24px; } }
 .um-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 32px; animation: pageFadeUp 0.38s cubic-bezier(0.22,1,0.36,1) both; }
 .um-head-left { display: flex; flex-direction: column; gap: 4px; }
 .um-eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 2.5px; color: var(--text-muted); text-transform: uppercase; }
@@ -563,7 +564,7 @@ async function saveClasses() {
 .um-stat-num { font-family: 'Noto Serif SC', serif; font-size: 36px; font-weight: 700; line-height: 1; letter-spacing: -1px; color: var(--text); }
 .um-stat-label { font-size: 10px; font-weight: 700; letter-spacing: 1.5px; color: var(--text-muted); text-transform: uppercase; }
 .um-stat-divider { width: 1px; background: var(--border); flex-shrink: 0; }
-.um-filter { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; animation: pageFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.08s both; }
+.um-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; animation: pageFadeUp 0.4s cubic-bezier(0.22,1,0.36,1) 0.08s both; }
 .um-search-wrap { position: relative; display: flex; align-items: center; }
 .um-search-icon { position: absolute; left: 10px; width: 14px; height: 14px; color: var(--text-muted); pointer-events: none; }
 .um-search { padding: 8px 12px 8px 30px; border: 1px solid var(--border); font-size: 13px; color: var(--text); background: var(--bg); outline: none; width: 180px; }
@@ -573,8 +574,8 @@ async function saveClasses() {
 .um-filter-count strong { color: var(--text); font-weight: 600; }
 .um-table-wrap { border: 1px solid var(--border); overflow-x: auto; animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.1s both; }
 .um-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.um-table th { background: var(--bg-sub); color: var(--text-muted); font-weight: 600; text-align: left; padding: 10px 16px; border-bottom: 1px solid var(--border); font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; }
-.um-table td { padding: 12px 16px; border-bottom: 1px solid var(--border); color: var(--text-sub); vertical-align: middle; }
+.um-table th { background: var(--bg-sub); color: var(--text-muted); font-weight: 600; text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; }
+.um-table td { padding: 11px 12px; border-bottom: 1px solid var(--border); color: var(--text-sub); vertical-align: middle; }
 .um-table tr:last-child td { border-bottom: none; }
 .um-row { position: relative; transition: background 0.12s; }
 .um-row:hover td { background: var(--bg-sub); }

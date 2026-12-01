@@ -420,8 +420,8 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
 .stage-counselor_confirmed { background: #DBEAFE; color: #1E40AF; }
 .stage-college_submitted, .stage-finalized { background: #D1FAE5; color: #065F46; }
 .cmh-loading { padding: 80px 0; text-align: center; font-size: 14px; color: var(--text-3); }
-.cmh-main { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; padding: 20px 24px; align-items: stretch; flex: 1; overflow: auto; }
-.cmh-col { display: flex; flex-direction: column; gap: 12px; min-height: 0; animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) both; }
+.cmh-main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 20px 24px; align-items: stretch; flex: 1; overflow: auto; }
+.cmh-col { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) both; }
 .cmh-col:nth-child(1) { animation-delay: 0.05s; }
 .cmh-col:nth-child(2) { animation-delay: 0.12s; }
 .cmh-col:nth-child(3) { animation-delay: 0.19s; }
@@ -443,7 +443,7 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
 .ah-scard-num { font-size: 42px; font-weight: 800; line-height: 1; letter-spacing: -2px; }
 .ah-scard-bar { height: 3px; background: var(--border, #E0DED8); border-radius: 2px; overflow: hidden; margin-top: 4px; }
 .ah-scard-fill { width: 100%; height: 100%; border-radius: 2px; transform: scaleX(var(--progress, 0%)); transform-origin: left center; transition: transform 0.6s cubic-bezier(0.22,1,0.36,1); will-change: transform; }
-.ah-card-wrap { background: var(--bg, #FAFAF8); border: 1px solid var(--border, #E0DED8); border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); padding: 16px; flex: 1; display: flex; flex-direction: column; animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.1s both; }
+.ah-card-wrap { background: var(--bg, #FAFAF8); border: 1px solid var(--border, #E0DED8); border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); padding: 16px; flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.1s both; }
 .ah-cal-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-shrink: 0; }
 .ah-cal-btn { background: none; border: 1px solid var(--border); color: var(--text-muted); width: 22px; height: 22px; cursor: pointer; font-size: 14px; display: flex; align-items: center; justify-content: center; transition: border-color 0.15s; }
 .ah-cal-btn:hover { border-color: var(--text); color: var(--text); }

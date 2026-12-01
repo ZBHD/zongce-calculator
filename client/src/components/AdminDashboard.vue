@@ -423,6 +423,7 @@ onMounted(fetchData)
 .text-button { padding: 0; color: var(--dashboard-primary); background: transparent; font-size: 12px; font-weight: 600; }
 .text-button:hover, .text-button:focus-visible { text-decoration: underline; }
 .dashboard-error, .partial-error { gap: 10px; margin-bottom: 18px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--dashboard-danger) 35%, var(--dashboard-border)); border-radius: 6px; color: var(--dashboard-danger); background: color-mix(in srgb, var(--dashboard-danger) 7%, var(--dashboard-panel)); }
+.dashboard-error svg, .partial-error svg { width: 18px; height: 18px; flex-shrink: 0; }
 .dashboard-error > div { display: flex; flex: 1; flex-direction: column; gap: 3px; }
 .dashboard-error span, .partial-error span { color: var(--dashboard-muted); font-size: 12px; }
 .partial-error { color: #b7791f; border-color: color-mix(in srgb, #d69e2e 35%, var(--dashboard-border)); background: color-mix(in srgb, #d69e2e 7%, var(--dashboard-panel)); }

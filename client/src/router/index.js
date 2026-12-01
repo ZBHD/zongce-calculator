@@ -124,6 +124,18 @@ const routes = [
   { path: '/platform/audit', component: Home, meta: roleMeta('super_admin', 'platform-audit') },
   { path: '/platform/security', component: Home, meta: roleMeta('super_admin', 'platform-security') },
 
+  // ── 移动端入口重定向 ────────────────────────────────────
+  {
+    path: '/m',
+    redirect: () => {
+      const user = readStoredUser()
+      const role = user.role || ''
+      if (!user.id && !localStorage.getItem('token')) return '/login'
+      if (isMobile() && ROLE_HOME_MOBILE[role]) return ROLE_HOME_MOBILE[role]
+      return ROLE_HOME[role] || '/login'
+    },
+  },
+
   // ── 移动端：学生 ────────────────────────────────────────
   { path: '/m/home',     component: MobileApp, meta: mobileMeta('home') },
   { path: '/m/submit',   component: MobileApp, meta: mobileMeta('submit') },
@@ -141,6 +153,18 @@ const routes = [
   { path: '/m/counselor/home',          component: MobileApp, meta: mobileMeta('counselor-home') },
   { path: '/m/counselor/confirm',       component: MobileApp, meta: mobileMeta('counselor-confirm') },
   { path: '/m/counselor/announcements', component: MobileApp, meta: mobileMeta('counselor-announcements') },
+
+  // ── 兜底重定向，避免未知子路径渲染空白页 ─────────────────
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: () => {
+      const user = readStoredUser()
+      const role = user.role || ''
+      if (!user.id && !localStorage.getItem('token')) return '/login'
+      if (isMobile() && ROLE_HOME_MOBILE[role]) return ROLE_HOME_MOBILE[role]
+      return ROLE_HOME[role] || '/login'
+    },
+  },
 ]
 
 const router = createRouter({
