@@ -1,9 +1,10 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
+import { readStoredUser } from '../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const API = import.meta.env.VITE_API_URL || '/api'
+const user = readStoredUser()
 const token = localStorage.getItem('token')
 
 const realScore = ref(null)
@@ -135,7 +136,7 @@ const barWidth = computed(() => {
               <div class="score-label accent">模拟总分</div>
               <div class="score-big accent">{{ simTotal }}</div>
               <div class="progress-bar">
-                <div class="progress-fill" :style="{ width: barWidth + '%' }"></div>
+                <div class="progress-fill" :style="{ '--progress': barWidth + '%' }"></div>
                 <div class="threshold-mark" :style="{ left: '82.5%' }" title="前40%分数线"></div>
               </div>
               <div class="threshold-row">
@@ -282,7 +283,11 @@ const barWidth = computed(() => {
   height: 100%;
   background: var(--accent);
   border-radius: 2px;
-  transition: width 0.4s ease;
+   width: 100%;
+   transform: scaleX(var(--progress, 0%));
+   transform-origin: left center;
+   transition: transform 0.4s ease;
+   will-change: transform;
 }
 .threshold-mark {
   position: absolute;

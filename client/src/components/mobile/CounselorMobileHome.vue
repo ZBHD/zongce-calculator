@@ -4,17 +4,18 @@ import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { useCounselorWorkflow } from '../useCounselorWorkflow.js'
 import { formatAnnouncementTargetRole } from '../../utils/announcementScope'
+import { logoutSession } from '../../services/apiClient'
+import { readStoredUser } from '../../utils/safeUser'
 
 const props = defineProps({ isDark: Boolean })
 const emit = defineEmits(['toggle-theme'])
 const router = useRouter()
-const user = JSON.parse(localStorage.getItem('user') || '{}')
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const user = readStoredUser()
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
 
-function logout() {
-  localStorage.removeItem('token')
-  localStorage.removeItem('user')
+async function logout() {
+  await logoutSession()
   router.push('/login')
 }
 
@@ -408,7 +409,7 @@ onMounted(async () => {
   padding: 14px;
 }
 .cmh-card.stage-class_submitted {
-  border-left: 3px solid #C8392B;
+  border-color: rgba(200,57,43,0.45);
 }
 .cmh-card-top {
   display: flex;

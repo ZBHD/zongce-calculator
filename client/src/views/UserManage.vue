@@ -1,16 +1,11 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import axios from 'axios'
+import { createApiClient } from '../services/apiClient'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import * as XLSX from 'xlsx'
+import { readStoredUser } from '../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const ax = axios.create({ baseURL: API })
-ax.interceptors.request.use(cfg => {
-  const t = localStorage.getItem('token')
-  if (t) cfg.headers.Authorization = `Bearer ${t}`
-  return cfg
-})
+const API = import.meta.env.VITE_API_URL || '/api'
+const ax = createApiClient(API)
 
 // ── 列表状态 ──
 const list = ref([])
@@ -41,6 +36,22 @@ const dialogMode = ref('add')
 const form = ref({ id: null, student_id: '', name: '', password: '', role: 'student', class_name: '', college_id: null })
 const saving = ref(false)
 const colleges = ref([])
+const classOptions = ref([])
+const currentUser = readStoredUser()
+const isCounselor = computed(() => currentUser.role === 'counselor')
+
+// 与后端 usersController.MANAGEABLE_ROLES 保持同一张矩阵：校级只负责学院级及
+// 以上账号，学生/班委/辅导员归院级。前端这里只是让界面不给出必然 403 的选项，
+// 真正的判定仍在服务端。
+const MANAGEABLE_ROLES_FE = {
+  school_admin: [['college_admin', '院学工办']],
+  college_admin: [['student', '学生'], ['class_committee', '班委'], ['counselor', '辅导员']],
+  counselor: [['student', '学生'], ['class_committee', '班委']],
+}
+const assignableRoles = computed(() => MANAGEABLE_ROLES_FE[currentUser.role] || [])
+const canManageRow = (row) => (MANAGEABLE_ROLES_FE[currentUser.role] || [])
+  .some(([value]) => value === row.role)
+const canManageUsers = computed(() => ['school_admin', 'college_admin', 'counselor'].includes(currentUser.role))
 
 // ── 批量导入 ──
 const importVisible = ref(false)
@@ -82,17 +93,16 @@ async function fetchList() {
   loading.value = true
   selectedIds.value = []
   try {
-    const res = await ax.get('/users', {
-      params: {
-        keyword: keyword.value,
-        role: roleFilter.value,
-        class_name: classFilter.value,
-        grade: gradeFilter.value,
-        archived: activeTab.value === 'archived' ? '1' : '0',
-        page: page.value,
-        pageSize: pageSize.value,
-      }
-    })
+    const params = {
+      archived: activeTab.value === 'archived' ? '1' : '0',
+      page: page.value,
+      pageSize: pageSize.value,
+    }
+    if (keyword.value.trim()) params.keyword = keyword.value.trim()
+    if (roleFilter.value) params.role = roleFilter.value
+    if (classFilter.value) params.class_name = classFilter.value
+    if (gradeFilter.value) params.grade = gradeFilter.value
+    const res = await ax.get('/users', { params })
     list.value = res.data.data || []
     total.value = res.data.total || 0
   } catch { ElMessage.error('加载用户列表失败') }
@@ -101,10 +111,10 @@ async function fetchList() {
 
 async function fetchGrades() {
   try {
-    const res = await ax.get('/users', { params: { pageSize: 9999, archived: '0' } })
+    const res = await ax.get('/users/classes')
     const gradeSet = new Set()
-    ;(res.data.data || []).forEach(u => {
-      const m = u.class_name?.match(/^(\d{4})级/)
+    ;(res.data.data || []).forEach(className => {
+      const m = String(className || '').match(/^(\d{4})级/)
       if (m) gradeSet.add(m[1])
     })
     grades.value = [...gradeSet].sort().reverse()
@@ -118,6 +128,18 @@ async function fetchColleges() {
   } catch {}
 }
 
+async function fetchClassOptions() {
+  try {
+    const [userClasses, counselorClasses] = await Promise.all([
+      ax.get('/users/classes'),
+      isCounselor.value ? ax.get('/counselor-classes') : Promise.resolve({ data: { data: [] } })
+    ])
+    const existing = userClasses.data.data || []
+    const assigned = (counselorClasses.data.data || []).map(row => row.class_name).filter(Boolean)
+    classOptions.value = [...new Set([...existing, ...assigned])].sort()
+  } catch { classOptions.value = [] }
+}
+
 function switchTab(tab) {
   activeTab.value = tab
   page.value = 1
@@ -129,11 +151,11 @@ function search() {
   fetchList()
 }
 
-onMounted(() => { fetchList(); fetchRoleCounts(); fetchColleges(); fetchGrades() })
+onMounted(() => { fetchList(); fetchRoleCounts(); fetchColleges(); fetchGrades(); fetchClassOptions() })
 
 // ── 单个用户 CRUD ──
 function openAdd() {
-  form.value = { id: null, student_id: '', name: '', password: '', role: 'student', class_name: '', college_id: null }
+  form.value = { id: null, student_id: '', name: '', password: '', role: assignableRoles.value[0]?.[0] || 'student', class_name: '', college_id: isCounselor.value ? currentUser.college_id : null }
   dialogMode.value = 'add'
   dialogVisible.value = true
 }
@@ -159,7 +181,7 @@ async function saveUser() {
       ElMessage.success('保存成功')
     }
     dialogVisible.value = false
-    fetchList(); fetchRoleCounts(); fetchGrades()
+      fetchList(); fetchRoleCounts(); fetchGrades(); fetchClassOptions()
   } catch (e) { ElMessage.error(e.response?.data?.message || '操作失败') }
   finally { saving.value = false }
 }
@@ -243,40 +265,24 @@ async function doBatchRestore() {
 }
 
 // ── 批量导入 ──
-function handleFileChange(file) {
+async function handleFileChange(file) {
   importFile.value = file
   importResult.value = null
-  const reader = new FileReader()
-  reader.onload = (e) => {
-    const wb = XLSX.read(e.target.result, { type: 'array' })
-    // 遍历所有 sheet，合并数据
-    const allRows = []
-    for (const name of wb.SheetNames) {
-      const ws = wb.Sheets[name]
-      const json = XLSX.utils.sheet_to_json(ws, { header: 1 })
-      // 跳过空 sheet 和只有表头的 sheet
-      // 用户数据至少需要 4 列（学号、姓名、空、班级），过滤掉列数不够的行（如学院数据只有3列）
-      if (json.length > 1) {
-        const dataRows = json.slice(1).filter(r => r[0] && r.length >= 4)
-        allRows.push(...dataRows)
-      }
-    }
-    // Excel 实际列顺序: student_id, name, role, class_name, college_id, password
-    importUsers.value = allRows.map(r => ({
-      student_id: String(r[0]),
-      name: String(r[1]),
-      role: String(r[2] || 'student'),
-      class_name: String(r[3] || ''),
-      college_id: r[4] ? Number(r[4]) : null,
-      password: String(r[5] || '123456'),
-    }))
-    // 预览：表头行 + 前5条实际导入数据（来自所有 sheet 合并结果）
-    importPreview.value = [
-      ['学号', '姓名', '角色', '班级', '学院ID', '密码'],
-      ...importUsers.value.slice(0, 5),
-    ]
+  importUsers.value = []
+  importPreview.value = []
+  if (!file?.raw) return
+  try {
+    const formData = new FormData()
+    formData.append('file', file.raw)
+    const { data } = await ax.post('/users/batch-parse', formData)
+    if (!data?.success) throw new Error(data?.message || '解析失败')
+    importUsers.value = data.data?.users || []
+    importPreview.value = data.data?.preview || []
+  } catch (e) {
+    importUsers.value = []
+    importPreview.value = []
+    ElMessage.error(e.response?.data?.message || e.message || 'Excel 解析失败')
   }
-  reader.readAsArrayBuffer(file.raw)
 }
 
 async function doImport() {
@@ -343,12 +349,14 @@ async function saveClasses() {
   <div class="um-page">
     <div class="um-head">
       <div class="um-head-left">
-        <div class="um-eyebrow">ADMIN · USER MANAGEMENT</div>
-        <h1 class="um-title">用户管理</h1>
+        <div class="um-eyebrow">{{ isCounselor ? 'COUNSELOR · CLASS MEMBERS' : 'ADMIN · USER MANAGEMENT' }}</div>
+        <h1 class="um-title">{{ isCounselor ? '学生与班委' : '用户管理' }}</h1>
       </div>
       <div class="um-head-actions">
-        <button class="um-btn-secondary" @click="importVisible = true">批量导入</button>
-        <button class="um-btn-primary" @click="openAdd">+ 新增用户</button>
+        <template v-if="canManageUsers">
+          <button class="um-btn-secondary" @click="importVisible = true">批量导入</button>
+          <button class="um-btn-primary" @click="openAdd">+ 新增用户</button>
+        </template>
       </div>
     </div>
     <div class="um-stats">
@@ -356,10 +364,10 @@ async function saveClasses() {
       <div class="um-stat-divider"></div>
       <div class="um-stat-card"><div class="um-stat-num" style="color:var(--green)">{{ statCommittee }}</div><div class="um-stat-label">班委</div></div>
       <div class="um-stat-divider"></div>
-      <div class="um-stat-card"><div class="um-stat-num" style="color:var(--accent)">{{ statAdmin }}</div><div class="um-stat-label">辅导员</div></div>
-      <div class="um-stat-divider"></div>
-      <div class="um-stat-card"><div class="um-stat-num" style="color:var(--primary,#C8392B)">{{ statCollegeAdmin }}</div><div class="um-stat-label">院学工办</div></div>
-      <div class="um-stat-divider"></div>
+      <div v-if="!isCounselor" class="um-stat-card"><div class="um-stat-num" style="color:var(--accent)">{{ statAdmin }}</div><div class="um-stat-label">辅导员</div></div>
+      <div v-if="!isCounselor" class="um-stat-divider"></div>
+      <div v-if="!isCounselor" class="um-stat-card"><div class="um-stat-num" style="color:var(--primary,#C8392B)">{{ statCollegeAdmin }}</div><div class="um-stat-label">院学工办</div></div>
+      <div v-if="!isCounselor" class="um-stat-divider"></div>
       <div class="um-stat-card"><div class="um-stat-num">{{ total }}</div><div class="um-stat-label">总计</div></div>
     </div>
     <div class="um-filter">
@@ -368,13 +376,17 @@ async function saveClasses() {
         <input v-model="keyword" class="um-search" placeholder="搜索姓名 / 学号" @keyup.enter="search" />
       </div>
       <select v-model="roleFilter" class="um-select" @change="search">
-        <option value="">全部角色</option>
+        <option value="">{{ isCounselor ? '学生与班委' : '全部角色' }}</option>
         <option value="student">学生</option>
         <option value="class_committee">班委</option>
-        <option value="counselor">辅导员</option>
-        <option value="college_admin">院学工办</option>
+        <option v-if="!isCounselor" value="counselor">辅导员</option>
+        <option v-if="!isCounselor" value="college_admin">院学工办</option>
       </select>
-      <input v-model="classFilter" class="um-search" placeholder="搜索班级" @keyup.enter="search" style="width:120px;padding-left:12px" />
+      <select v-if="isCounselor" v-model="classFilter" class="um-select" @change="search" aria-label="按班级筛选">
+        <option value="">全部管辖班级</option>
+        <option v-for="cls in classOptions" :key="cls" :value="cls">{{ cls }}</option>
+      </select>
+      <input v-else v-model="classFilter" class="um-search" placeholder="搜索班级" @keyup.enter="search" style="width:120px;padding-left:12px" />
       <select v-model="gradeFilter" class="um-select" @change="search">
         <option value="">全部年级</option>
         <option v-for="g in grades" :key="g" :value="g">{{ g }}级</option>
@@ -389,7 +401,7 @@ async function saveClasses() {
     </div>
 
     <!-- 批量操作栏 -->
-    <div v-if="selectedIds.length > 0" class="um-batch-bar">
+    <div v-if="selectedIds.length > 0 && canManageUsers" class="um-batch-bar">
       <span class="um-batch-count">已选 <strong>{{ selectedIds.length }}</strong> 人</span>
       <template v-if="activeTab === 'normal'">
         <button class="um-btn-secondary" @click="openBatchEdit">批量修改</button>
@@ -406,6 +418,7 @@ async function saveClasses() {
         <thead><tr>
           <th style="width:36px">
             <input type="checkbox" class="um-checkbox"
+              :disabled="!canManageUsers"
               :checked="list.length > 0 && selectedIds.length === list.length"
               :indeterminate="selectedIds.length > 0 && selectedIds.length < list.length"
               @change="toggleSelectAll" />
@@ -414,7 +427,7 @@ async function saveClasses() {
         </tr></thead>
         <tbody>
           <tr v-for="(row, idx) in list" :key="row.id" class="um-row" :class="{ selected: selectedIds.includes(row.id) }">
-            <td><input type="checkbox" class="um-checkbox" :checked="selectedIds.includes(row.id)" @change="toggleSelect(row.id)" /></td>
+            <td><input type="checkbox" class="um-checkbox" :disabled="!canManageUsers" :checked="selectedIds.includes(row.id)" @change="toggleSelect(row.id)" /></td>
             <td class="um-td-idx">{{ (page-1)*pageSize+idx+1 }}</td>
             <td class="um-td-id" v-text="row.student_id"></td>
             <td class="um-td-name" v-text="row.name"></td>
@@ -422,12 +435,13 @@ async function saveClasses() {
             <td class="um-td-muted" v-text="row.class_name||'—'"></td>
             <td class="um-td-muted">{{ row.created_at?row.created_at.slice(0,10):'—' }}</td>
             <td class="um-td-ops">
-              <template v-if="activeTab === 'normal'">
+              <template v-if="activeTab === 'normal' && canManageUsers && canManageRow(row)">
                 <button class="um-op" @click="openEdit(row)">编辑</button><span class="um-op-sep">·</span>
-                <button v-if="row.role==='counselor'" class="um-op um-op-class" @click="openClassDialog(row)">班级</button>
-                <span v-if="row.role==='counselor'" class="um-op-sep">·</span>
+                <button v-if="row.role==='counselor' && !isCounselor" class="um-op um-op-class" @click="openClassDialog(row)">班级</button>
+                <span v-if="row.role==='counselor' && !isCounselor" class="um-op-sep">·</span>
                 <button class="um-op um-op-del" @click="deleteUser(row)">删除</button>
               </template>
+              <span v-else-if="activeTab === 'normal'" class="um-td-muted">只读</span>
               <template v-else>
                 <span class="um-archived-tag">已归档</span>
               </template>
@@ -453,9 +467,9 @@ async function saveClasses() {
           <div class="um-field"><label class="um-label">学号</label><input v-model="form.student_id" class="um-input" :disabled="dialogMode==='edit'" placeholder="请输入学号" /></div>
           <div class="um-field"><label class="um-label">姓名</label><input v-model="form.name" class="um-input" placeholder="请输入姓名" /></div>
           <div class="um-field"><label class="um-label">{{ dialogMode==="add"?"密码":"新密码（留空不修改）" }}</label><input v-model="form.password" class="um-input" type="password" placeholder="请输入密码" /></div>
-          <div class="um-field"><label class="um-label">角色</label><select v-model="form.role" class="um-input"><option value="student">学生</option><option value="class_committee">班委</option><option value="counselor">辅导员</option><option value="college_admin">院学工办</option></select></div>
-          <div class="um-field"><label class="um-label">班级</label><input v-model="form.class_name" class="um-input" placeholder="如：2021级计算机1班" /></div>
-          <div v-if="['counselor','college_admin'].includes(form.role)" class="um-field"><label class="um-label">所属学院</label><select v-model="form.college_id" class="um-input"><option :value="null">请选择学院</option><option v-for="c in colleges" :key="c.id" :value="c.id">{{ c.name }}</option></select></div>
+          <div class="um-field"><label class="um-label">角色</label><select v-model="form.role" class="um-input"><option v-for="[value, label] in assignableRoles" :key="value" :value="value">{{ label }}</option></select></div>
+          <div class="um-field"><label class="um-label">班级</label><select v-if="isCounselor" v-model="form.class_name" class="um-input"><option value="">请选择管辖班级</option><option v-for="cls in classOptions" :key="cls" :value="cls">{{ cls }}</option></select><input v-else v-model="form.class_name" class="um-input" placeholder="如：2021级计算机1班" /></div>
+          <div v-if="!isCounselor && ['counselor','college_admin'].includes(form.role)" class="um-field"><label class="um-label">所属学院</label><select v-model="form.college_id" class="um-input"><option :value="null">请选择学院</option><option v-for="c in colleges" :key="c.id" :value="c.id">{{ c.name }}</option></select></div>
         </div>
         <div class="um-modal-foot"><button class="um-btn-ghost" @click="dialogVisible=false">取消</button><button class="um-btn-primary" :disabled="saving" @click="saveUser">{{ saving?"保存中…":"保存" }}</button></div>
       </div>
@@ -471,15 +485,12 @@ async function saveClasses() {
             <label class="um-label">角色（可不填）</label>
             <select v-model="batchForm.role" class="um-input">
               <option value="">不修改角色</option>
-              <option value="student">学生</option>
-              <option value="class_committee">班委</option>
-              <option value="counselor">辅导员</option>
-              <option value="college_admin">院学工办</option>
+              <option v-for="[value, label] in assignableRoles" :key="value" :value="value">{{ label }}</option>
             </select>
           </div>
           <div class="um-field">
             <label class="um-label">班级（可不填）</label>
-            <input v-model="batchForm.class_name" class="um-input" placeholder="如：2024级计算机1班" />
+            <select v-if="isCounselor" v-model="batchForm.class_name" class="um-input"><option value="">不修改班级</option><option v-for="cls in classOptions" :key="cls" :value="cls">{{ cls }}</option></select><input v-else v-model="batchForm.class_name" class="um-input" placeholder="如：2024级计算机1班" />
           </div>
         </div>
         <div class="um-modal-foot"><button class="um-btn-ghost" @click="batchEditVisible=false">取消</button><button class="um-btn-primary" :disabled="batchSaving" @click="doBatchUpdate">{{ batchSaving?"修改中…":"确认修改" }}</button></div>
@@ -491,8 +502,8 @@ async function saveClasses() {
       <div class="um-modal um-modal-lg">
         <div class="um-modal-head"><div class="um-modal-title">批量导入用户</div><button class="um-modal-close" @click="importVisible=false">×</button></div>
         <div class="um-modal-body">
-          <p class="um-hint">Excel 列顺序：学号 / 姓名 / 角色 / 班级 / 学院ID / 密码，第一行为表头。角色可填：student（学生）、class_committee（班委）、counselor（辅导员）。学院ID：1=信息工程学院，2=文史学院。系统会自动读取所有 Sheet 并合并数据。</p>
-          <el-upload action="#" :auto-upload="false" :on-change="handleFileChange" accept=".xlsx,.xls" :show-file-list="false"><button class="um-btn-secondary" type="button">选择 Excel 文件</button></el-upload>
+          <p class="um-hint">Excel 列顺序：学号 / 姓名 / 角色 / 班级 / 学院ID / 密码，第一行为表头。{{ isCounselor ? '辅导员仅可导入自己管辖班级的学生和班委，学院字段由系统校验。' : '角色可填：student（学生）、class_committee（班委）、counselor（辅导员）。' }} 系统会自动读取所有 Sheet 并合并数据。</p>
+          <el-upload action="#" :auto-upload="false" :on-change="handleFileChange" accept=".xlsx" :show-file-list="false"><button class="um-btn-secondary" type="button">选择 Excel 文件</button></el-upload>
           <div v-if="importPreview.length" class="um-preview"><div class="um-preview-title">预览（前6行）</div><table class="um-preview-table"><tr v-for="(row,i) in importPreview" :key="i"><td v-for="(cell,j) in row" :key="j">{{ cell }}</td></tr></table></div>
           <div v-if="importResult" class="um-import-result"><div class="um-result-ok">成功导入 {{ importResult.created }} 条</div><div class="um-result-skip" v-if="importResult.skipped">跳过 {{ importResult.skipped }} 条</div><div v-if="importResult.errors&&importResult.errors.length"><div class="um-result-err-title">错误记录</div><div v-for="(e,i) in importResult.errors" :key="i" class="um-result-err">{{ e }}</div></div></div>
         </div>
@@ -646,8 +657,8 @@ async function saveClasses() {
 .um-checkbox { width: 14px; height: 14px; cursor: pointer; accent-color: var(--accent); }
 
 /* ── 选中行高亮 ── */
-.um-row.selected td { background: color-mix(in srgb, var(--accent) 6%, var(--bg)); }
-.um-row.selected:hover td { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+.um-row.selected td { background: rgb(247, 238, 236); background: color-mix(in srgb, var(--accent) 6%, var(--bg)); }
+.um-row.selected:hover td { background: rgb(245, 231, 228); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
 
 /* ── 已归档标签 ── */
 .um-archived-tag { font-size: 11px; color: var(--text-muted); letter-spacing: 0.5px; padding: 2px 8px; border: 1px solid var(--border); }

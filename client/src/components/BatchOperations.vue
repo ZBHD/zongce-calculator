@@ -32,7 +32,7 @@
             size="small"
             @click="handleBatchDelete"
             :loading="loading.batchDelete"
-            confirm-message="确定要删除选中的指标吗？此操作不可恢复。"
+            confirm-message="确定要停用选中的指标吗？停用后仍可通过批量启用恢复。"
           >
             批量删除
           </el-button>
@@ -41,7 +41,7 @@
         <el-button
           size="small"
           @click="clearSelection"
-          :disabled="loading.any"
+          :disabled="loadingAny"
         >
           取消选择
         </el-button>
@@ -214,13 +214,26 @@
         </div>
       </div>
     </el-dialog>
+
+    <el-dialog v-model="historyDetailVisible" title="导入详情" width="560px" destroy-on-close>
+      <div v-if="historyDetail" class="history-detail">
+        <p><strong>操作人：</strong>{{ historyDetail.operator_name }}</p>
+        <p><strong>时间：</strong>{{ formatDate(historyDetail.created_at, 'YYYY-MM-DD HH:mm') }}</p>
+        <p><strong>状态：</strong>{{ getStatusText(historyDetail.status) }}</p>
+        <p><strong>分类：</strong>{{ historyDetail.categories_count }} 个</p>
+        <p><strong>指标：</strong>{{ historyDetail.metrics_count }} 条，成功 {{ historyDetail.success_metrics }} 条，失败 {{ historyDetail.failed_metrics }} 条</p>
+        <el-alert v-if="historyDetail.error_message" :title="historyDetail.error_message" type="error" :closable="false" />
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
-import axios from 'axios'
+import { ref, watch, computed } from 'vue'
+import { createApiClient } from '../services/apiClient'
+import { ElMessage } from 'element-plus'
 const API = import.meta.env.VITE_API_URL || '/api'
+const ax = createApiClient(API)
 
 const props = defineProps({
   selectedIds: {
@@ -241,6 +254,7 @@ const loading = ref({
   batchDisable: false,
   any: false
 })
+const loadingAny = computed(() => Object.entries(loading.value).some(([key, value]) => key !== 'any' && value))
 
 const updateDialogVisible = ref(false)
 const updateForm = ref({
@@ -256,6 +270,8 @@ const updateForm = ref({
 
 // 导入历史相关
 const historyDialogVisible = ref(false)
+const historyDetailVisible = ref(false)
+const historyDetail = ref(null)
 const currentPage = ref(1)
 const limit = ref(10)
 const importHistories = ref({ histories: [], total: 0, page: 1, pages: 1 })
@@ -285,7 +301,7 @@ const handleBatchUpdate = async () => {
 
   loading.value.batchUpdate = true
   try {
-    const response = await axios.post(`${API}/metrics/batch-update`, {
+    const response = await ax.post('/metrics/batch-update', {
       ids: props.selectedIds,
       updates
     })
@@ -308,7 +324,7 @@ const handleBatchEnable = async () => {
 
   loading.value.batchEnable = true
   try {
-    const response = await axios.post(`${API}/metrics/batch-enable`, {
+        const response = await ax.post('/metrics/batch-enable', {
       ids: props.selectedIds
     })
 
@@ -328,7 +344,7 @@ const handleBatchDisable = async () => {
 
   loading.value.batchDisable = true
   try {
-    const response = await axios.post(`${API}/metrics/batch-disable`, {
+        const response = await ax.post('/metrics/batch-disable', {
       ids: props.selectedIds
     })
 
@@ -344,11 +360,11 @@ const handleBatchDisable = async () => {
 
 // 批量删除
 const handleBatchDelete = async () => {
-  if (!confirm('确定要删除选中的所有指标吗？此操作不可恢复。')) return
+  if (!confirm('确定要停用选中的所有指标吗？停用后仍可通过批量启用恢复。')) return
 
   loading.value.batchDelete = true
   try {
-    const response = await axios.post(`${API}/metrics/batch-delete`, {
+        const response = await ax.post('/metrics/batch-delete', {
       ids: props.selectedIds
     })
 
@@ -388,7 +404,7 @@ const clearUpdateForm = () => {
 // 加载导入历史
 const loadImportHistories = async (page = 1) => {
   try {
-    const response = await axios.get(`${API}/import-histories`, {
+        const response = await ax.get('/import-histories', {
       params: {
         page,
         limit: limit.value
@@ -404,7 +420,7 @@ const loadImportHistories = async (page = 1) => {
 // 加载统计数据
 const loadStatistics = async () => {
   try {
-    const response = await axios.get(`${API}/import-histories/statistics`)
+        const response = await ax.get('/import-histories/statistics')
     statistics.value = response.data.data
   } catch (error) {
     console.error('加载统计数据失败:', error)
@@ -415,9 +431,9 @@ const loadStatistics = async () => {
 // 查看历史详情
 const viewHistoryDetails = async (history) => {
   try {
-    const response = await axios.get(`/api/import-histories/${history.id}`)
-    // TODO: 显示详情对话框或跳转到详情页面
-    console.log('历史详情:', response.data.data)
+        const response = await ax.get(`/import-histories/${history.id}`)
+    historyDetail.value = response.data.data
+    historyDetailVisible.value = true
   } catch (error) {
     console.error('获取历史详情失败:', error)
     ElMessage.error('获取历史详情失败')

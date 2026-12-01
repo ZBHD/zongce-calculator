@@ -1,10 +1,18 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
+import ExportJobsPanel from './ExportJobsPanel.vue'
+import { useExportJobs } from '../composables/useExportJobs'
+import { readStoredUser } from '../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const user = readStoredUser()
+
+// 大包 ZIP 走异步任务：一个班的材料包上百兆，同步下载必然撞前端 20 秒超时
+const exportJobs = useExportJobs(API, token)
+const jobsPanel = ref(null)
+const lastCreatedId = ref('')
 
 async function axiosDownload(url, filename) {
   const r = await axios.get(url, {
@@ -172,28 +180,37 @@ async function downloadAcademic(class_name) {
 
 async function downloadClassFiles(class_name) {
   if (!semId.value) { actionMsg.value = '当前无激活学期'; return }
-  actionMsg.value = `正在打包「${class_name}」…`
-  try {
-    await axiosDownload(`${API}/export/counselor-class-package/${semId.value}?class_name=${encodeURIComponent(class_name)}`, `${class_name}_材料包.zip`)
-    actionMsg.value = `「${class_name}」下载完成`
-  } catch (e) { actionMsg.value = e.message || '下载失败' }
+  // 一个班的材料包是几十到上百兆，同步下载必然超时。改成后台打包，
+  // 完成后在下方「导出任务」里下载。
+  actionMsg.value = ''
+  const job = await exportJobs.create({
+    kind: 'counselor-class-package', semester_id: semId.value, class_name,
+  })
+  if (job) {
+    lastCreatedId.value = job.id
+    jobsPanel.value?.refresh()
+    actionMsg.value = `「${class_name}」已加入导出队列，完成后可在下方下载`
+  } else {
+    actionMsg.value = exportJobs.error.value || '导出失败'
+  }
 }
 
 async function downloadPackage() {
   if (!semId.value) { actionMsg.value = '当前无激活学期'; return }
   if (!classes.value.length) { actionMsg.value = '暂无班级数据'; return }
-  actionMsg.value = `开始下载全部 ${classes.value.length} 个班级…`
-  let done = 0
+  // 逐班建任务而不是「一个辅导员包」：辅导员只需给某几个班交材料，
+  // 一次打包全部班级既慢又不便于分发。
+  actionMsg.value = ''
+  let ok = 0
   for (const cls of classes.value) {
-    try {
-      await axiosDownload(`${API}/export/counselor-class-package/${semId.value}?class_name=${encodeURIComponent(cls.class_name)}`, `${cls.class_name}_材料包.zip`)
-      done++
-      actionMsg.value = `已下载 ${done}/${classes.value.length}：${cls.class_name}`
-    } catch (e) {
-      actionMsg.value = `「${cls.class_name}」下载失败：${e.message}`
-    }
+    const job = await exportJobs.create({
+      kind: 'counselor-class-package', semester_id: semId.value, class_name: cls.class_name,
+    })
+    if (job) ok++
   }
-  actionMsg.value = `全部下载完成（${done}/${classes.value.length} 个班级）`
+  lastCreatedId.value = String(Date.now())   // 触发一次提示
+  jobsPanel.value?.refresh()
+  actionMsg.value = `已提交 ${ok}/${classes.value.length} 个班级的打包任务，完成后在下方下载`
 }
 
 onMounted(async () => {
@@ -299,7 +316,7 @@ onMounted(async () => {
             <div
               class="ch-bar-fill"
               :class="'fill-' + (stageKey[cls.stage] || 'filling')"
-              :style="{ width: cls.total_students ? (cls.submitted_students / cls.total_students * 100) + '%' : '0%' }"
+              :style="{ '--progress': cls.total_students ? (cls.submitted_students / cls.total_students * 100) + '%' : '0%' }"
             ></div>
           </div>
 
@@ -359,11 +376,22 @@ onMounted(async () => {
         </div>
       </div>
     </div>
+
+    <!-- 导出任务：材料包是分钟级打包，完成后在这里下载 -->
+    <ExportJobsPanel
+      ref="jobsPanel"
+      class="ch-jobs"
+      :api-base="API"
+      :token="token"
+      :last-created-id="lastCreatedId"
+    />
   </div>
 </template>
 
 <style scoped>
 @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&display=swap');
+
+.ch-jobs { margin: 20px 0; }
 
 @keyframes pageFadeUp {
   from { opacity: 0; transform: translateY(14px); }
@@ -448,7 +476,7 @@ onMounted(async () => {
   margin-top: 16px;
   padding: 10px 16px;
   background: var(--bg-sub);
-  border-left: 3px solid var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
   font-size: 13px;
   color: var(--text);
   cursor: pointer;
@@ -599,11 +627,11 @@ onMounted(async () => {
 .ch-card:hover { border-color: var(--text-muted); }
 
 /* 左侧边框颜色按状态 */
-.card-filling   { border-left: 3px solid var(--border); }
-.card-pending   { border-left: 3px solid #D4892A; }
-.card-confirmed { border-left: 3px solid var(--green); }
-.card-submitted { border-left: 3px solid var(--green); }
-.card-done      { border-left: 3px solid var(--green); }
+.card-filling   { border-color: var(--border); }
+.card-pending   { border-color: rgb(222, 186, 139); border-color: color-mix(in srgb, #D4892A 48%, var(--border)); }
+.card-confirmed { border-color: rgb(143, 181, 158); border-color: color-mix(in srgb, var(--green) 48%, var(--border)); }
+.card-submitted { border-color: rgb(143, 181, 158); border-color: color-mix(in srgb, var(--green) 48%, var(--border)); }
+.card-done      { border-color: rgb(143, 181, 158); border-color: color-mix(in srgb, var(--green) 48%, var(--border)); }
 
 /* 卡片顶行 */
 .ch-card-top {
@@ -651,7 +679,11 @@ onMounted(async () => {
 .ch-bar-fill {
   height: 100%;
   border-radius: 2px;
-  transition: width 0.5s ease;
+  width: 100%;
+  transform: scaleX(var(--progress, 0%));
+  transform-origin: left center;
+  transition: transform 0.5s ease;
+  will-change: transform;
 }
 .fill-filling   { background: var(--text-muted); }
 .fill-pending   { background: #D4892A; }

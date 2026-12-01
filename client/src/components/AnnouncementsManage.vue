@@ -2,14 +2,18 @@
 import { computed, ref, onMounted } from 'vue'
 import axios from 'axios'
 import { formatAnnouncementTargetRole, getAnnouncementTargetOptions, shouldLockAnnouncementClass } from '../utils/announcementScope'
+import { readStoredUser } from '../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const currentUser = computed(() => JSON.parse(localStorage.getItem('user') || '{}'))
+const currentUser = computed(() => readStoredUser())
 const announcementTargetOptions = computed(() => getAnnouncementTargetOptions(currentUser.value.role))
 const lockAnnouncementClass = computed(() => shouldLockAnnouncementClass(currentUser.value.role))
 
 const list = ref([])
+const statusFilter = ref('all')
+const selectedAnnouncement = ref(null)
+const loading = ref(false)
 const showForm = ref(false)
 const saving = ref(false)
 const classList = ref([])
@@ -62,8 +66,10 @@ function formatTargetClasses(targetClassRaw) {
 }
 
 async function fetchData() {
-  const { data } = await axios.get(`${API}/announcements/all`, { headers: { Authorization: `Bearer ${token()}` } })
+  loading.value = true
+  const { data } = await axios.get(`${API}/announcements/all`, { params: { status: statusFilter.value }, headers: { Authorization: `Bearer ${token()}` } })
   list.value = data.data || []
+  loading.value = false
 }
 
 async function fetchClassList() {
@@ -93,9 +99,21 @@ async function save() {
 }
 
 async function remove(id) {
-  if (!confirm('确定删除？')) return
+  if (!confirm('确定撤回这条公告？撤回后普通用户将立即不可见，但审计记录会保留。')) return
   await axios.delete(`${API}/announcements/${id}`, { headers: { Authorization: `Bearer ${token()}` } })
   await fetchData()
+}
+
+function statusLabel(ann) {
+  if (ann.status === 'withdrawn') return '已撤回'
+  const now = Date.now()
+  if (ann.starts_at && new Date(ann.starts_at).getTime() > now) return '定时发布'
+  if (ann.expires_at && new Date(ann.expires_at).getTime() <= now) return '已过期'
+  return '已发布'
+}
+
+function statusClass(ann) {
+  return { 'is-withdrawn': ann.status === 'withdrawn', 'is-scheduled': statusLabel(ann) === '定时发布', 'is-expired': statusLabel(ann) === '已过期' }
 }
 
 onMounted(async () => { await fetchData(); await fetchClassList() })
@@ -113,6 +131,12 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
         <span class="am-add-icon">{{ showForm ? '−' : '+' }}</span>
         {{ showForm ? '收起' : '发布公告' }}
       </button>
+    </div>
+
+    <div class="am-toolbar" role="toolbar" aria-label="公告筛选">
+      <span class="am-toolbar-label">状态</span>
+      <button v-for="opt in [{value:'all',label:'全部'}, {value:'published',label:'已发布'}, {value:'scheduled',label:'定时发布'}, {value:'expired',label:'已过期'}, {value:'withdrawn',label:'已撤回'}]" :key="opt.value" type="button" class="am-filter" :class="{ active: statusFilter === opt.value }" @click="statusFilter = opt.value; fetchData()">{{ opt.label }}</button>
+      <span class="am-audit-hint" v-if="currentUser.role === 'school_admin'">校级全量审计视图</span>
     </div>
 
     <!-- 发布表单 -->
@@ -204,7 +228,8 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
 
     <!-- 公告列表 -->
     <div class="am-list">
-      <div v-if="!list.length" class="am-empty">
+      <div v-if="loading" class="am-empty"><span class="am-empty-icon">…</span><span>正在加载公告</span></div>
+      <div v-else-if="!list.length" class="am-empty">
         <span class="am-empty-icon">◐</span>
         <span>暂无公告记录</span>
       </div>
@@ -222,9 +247,10 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
             <span class="am-badge" :class="ann.priority === 'urgent' ? 'am-badge-urgent' : 'am-badge-normal'">
               {{ ann.priority === 'urgent' ? '紧急' : '普通' }}
             </span>
-            <span class="am-item-title">{{ ann.title }}</span>
+            <button class="am-item-title am-title-button" type="button" @click="selectedAnnouncement = ann">{{ ann.title }}</button>
+            <span class="am-status" :class="statusClass(ann)">{{ statusLabel(ann) }}</span>
             <span class="am-item-date">{{ ann.created_at?.slice(0, 10) }}</span>
-            <button class="am-del-btn" @click="remove(ann.id)">删除</button>
+            <button v-if="ann.status !== 'withdrawn'" class="am-del-btn" @click="remove(ann.id)">撤回</button>
           </div>
           <p class="am-item-content">{{ ann.content }}</p>
           <div class="am-item-meta">
@@ -235,6 +261,16 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
           </div>
         </div>
       </div>
+    </div>
+
+    <div v-if="selectedAnnouncement" class="am-modal-backdrop" @click.self="selectedAnnouncement = null">
+      <section class="am-modal" role="dialog" aria-modal="true" aria-label="公告详情">
+        <div class="am-modal-head"><div><span class="am-eyebrow">DETAIL</span><h2>{{ selectedAnnouncement.title }}</h2></div><button class="am-close" type="button" aria-label="关闭详情" @click="selectedAnnouncement = null">×</button></div>
+        <div class="am-modal-meta"><span class="am-status" :class="statusClass(selectedAnnouncement)">{{ statusLabel(selectedAnnouncement) }}</span><span>{{ selectedAnnouncement.creator_name || '系统' }}</span><span>{{ selectedAnnouncement.created_at?.slice(0, 16) }}</span></div>
+        <p class="am-modal-content">{{ selectedAnnouncement.content }}</p>
+        <div class="am-modal-meta"><span>目标角色：{{ formatTargetRoles(selectedAnnouncement.target_role) || '全部' }}</span><span v-if="selectedAnnouncement.target_class">目标班级：{{ formatTargetClasses(selectedAnnouncement.target_class) }}</span><span v-if="selectedAnnouncement.expires_at">过期：{{ selectedAnnouncement.expires_at.slice(0, 16) }}</span></div>
+        <div class="am-modal-actions"><button class="am-btn am-btn-ghost" type="button" @click="selectedAnnouncement = null">关闭</button><button v-if="selectedAnnouncement.status !== 'withdrawn'" class="am-btn am-btn-danger" type="button" @click="remove(selectedAnnouncement.id); selectedAnnouncement = null">撤回公告</button></div>
+      </section>
     </div>
   </div>
 </template>
@@ -401,6 +437,11 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
   box-shadow: 0 2px 12px rgba(0,0,0,0.04);
   animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.12s both;
 }
+.am-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 14px; }
+.am-toolbar-label { font-size:12px; color:var(--text-muted,#666); font-weight:600; margin-right:4px; }
+.am-filter { min-height:36px; padding:7px 13px; border:1px solid var(--border,#E0DED8); border-radius:18px; background:var(--bg,#FAFAF8); color:var(--text-muted,#666); cursor:pointer; font-size:12px; }
+.am-filter:hover, .am-filter.active { border-color:#1A1A1A; color:#1A1A1A; background:var(--bg-sub,#F5F4F0); }
+.am-audit-hint { margin-left:auto; font-size:11px; color:var(--text-faint,#999); }
 .am-item {
   display: flex;
   align-items: stretch;
@@ -435,6 +476,12 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
   white-space: nowrap;
   min-width: 0;
 }
+.am-title-button { border:0; background:transparent; text-align:left; cursor:pointer; padding:0; }
+.am-title-button:hover { color:#C8392B; }
+.am-status { display:inline-flex; align-items:center; border-radius:4px; padding:3px 8px; font-size:10px; font-weight:700; color:#25634b; background:#e8f4ed; white-space:nowrap; }
+.am-status.is-withdrawn { color:#8a3c34; background:#f8e9e7; }
+.am-status.is-scheduled { color:#785b16; background:#fbf2d7; }
+.am-status.is-expired { color:#666; background:#ececea; }
 .am-item-date {
   font-size: 12px;
   color: var(--text-faint, #999);
@@ -452,6 +499,7 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
   flex-shrink: 0;
 }
 .am-del-btn:hover { background: rgba(200,57,43,0.08); }
+.am-del-btn:focus-visible, .am-filter:focus-visible, .am-title-button:focus-visible, .am-close:focus-visible { outline:3px solid rgba(37,99,235,.35); outline-offset:2px; }
 .am-item-content {
   margin: 0 0 8px;
   font-size: 13px;
@@ -479,6 +527,15 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
   font-size: 14px;
 }
 .am-empty-icon { font-size: 36px; opacity: 0.3; }
+.am-modal-backdrop { position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(15,23,42,.38); backdrop-filter:blur(4px); }
+.am-modal { width:min(640px,100%); max-height:min(80vh,720px); overflow:auto; background:var(--bg,#FAFAF8); border:1px solid var(--border,#E0DED8); border-radius:12px; padding:24px; box-shadow:0 20px 60px rgba(0,0,0,.2); }
+.am-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.am-modal h2 { margin:6px 0 0; font-size:22px; color:var(--text,#1A1A1A); }
+.am-close { width:40px; height:40px; border:1px solid var(--border,#E0DED8); border-radius:8px; background:transparent; font-size:24px; line-height:1; cursor:pointer; color:var(--text-muted,#666); }
+.am-modal-meta { display:flex; flex-wrap:wrap; gap:10px 16px; margin:18px 0; color:var(--text-faint,#999); font-size:12px; }
+.am-modal-content { white-space:pre-wrap; color:var(--text-sub,#444); line-height:1.75; font-size:14px; margin:20px 0; }
+.am-modal-actions { display:flex; justify-content:flex-end; gap:10px; padding-top:16px; border-top:1px solid var(--border-light,rgba(0,0,0,.06)); }
+.am-btn-danger { background:#C8392B; color:#fff; }
 
 /* 响应式 */
 @media (max-width: 768px) {
@@ -495,5 +552,14 @@ onMounted(async () => { await fetchData(); await fetchClassList() })
   .am-form { padding: 16px; }
   .am-form-actions { flex-direction: column; }
   .am-btn { width: 100%; text-align: center; }
+  .am-toolbar { align-items:stretch; }
+  .am-filter { flex:1 1 calc(33% - 8px); }
+  .am-audit-hint { width:100%; margin-left:0; }
+  .am-modal { padding:18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .am-page, .am-head, .am-list, .am-item { animation:none; }
+  .am-form-enter-active, .am-form-leave-active { transition:opacity .15s ease; transform:none; }
 }
 </style>

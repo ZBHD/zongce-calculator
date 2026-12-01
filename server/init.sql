@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INT AUTO_INCREMENT PRIMARY KEY,
   student_id VARCHAR(20) NOT NULL UNIQUE COMMENT '学号',
   name VARCHAR(50) NOT NULL COMMENT '姓名',
-  role ENUM('student','class_committee','counselor','college_admin','school_admin') NOT NULL DEFAULT 'student' COMMENT '角色',
+    role ENUM('student','class_committee','counselor','college_admin','school_admin','super_admin') NOT NULL DEFAULT 'student' COMMENT '角色',
   password VARCHAR(255) NOT NULL COMMENT '密码(bcrypt)',
   class_name VARCHAR(50) COMMENT '班级',
   college_id INT DEFAULT NULL COMMENT '所属学院ID',
@@ -16,6 +16,27 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS platform_session_revocations (
+  user_id INT NOT NULL PRIMARY KEY,
+  revoked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  revoked_by INT DEFAULT NULL,
+  KEY idx_platform_session_revocations_time (revoked_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 上传文件元数据（将文件与上传者绑定，避免凭随机 URL 跨用户复用）
+CREATE TABLE IF NOT EXISTS file_uploads (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  filename VARCHAR(255) NOT NULL UNIQUE,
+  original_name VARCHAR(255) NOT NULL,
+  mime_type VARCHAR(120) DEFAULT NULL,
+  size_bytes BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  user_id INT NOT NULL,
+  metric_id INT DEFAULT NULL COMMENT '绑定的申报指标；申诉附件可为空',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  KEY idx_file_uploads_user_created (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 综测指标分类表（支持多级：一级分类->二级分类->具体指标）
 CREATE TABLE IF NOT EXISTS metric_categories (
   id INT AUTO_INCREMENT PRIMARY KEY,
@@ -23,6 +44,10 @@ CREATE TABLE IF NOT EXISTS metric_categories (
   name VARCHAR(100) NOT NULL COMMENT '分类名称',
   level TINYINT NOT NULL DEFAULT 1 COMMENT '层级：1=一级,2=二级',
   sort_order INT NOT NULL DEFAULT 0,
+  created_by INT DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted_at TIMESTAMP NULL,
   FOREIGN KEY (parent_id) REFERENCES metric_categories(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -42,6 +67,10 @@ CREATE TABLE IF NOT EXISTS metrics (
   requires_proof TINYINT(1) DEFAULT 1 COMMENT '是否需要证明材料',
   sort_order INT DEFAULT 0,
   is_active TINYINT(1) DEFAULT 1,
+  created_by INT DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted_at TIMESTAMP NULL,
   FOREIGN KEY (category_id) REFERENCES metric_categories(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -79,6 +108,19 @@ CREATE TABLE IF NOT EXISTS applications (
   FOREIGN KEY (semester_id) REFERENCES semesters(id),
   FOREIGN KEY (metric_id) REFERENCES metrics(id),
   FOREIGN KEY (reviewer_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 学生填报草稿（每个学生/学期一份，提交后由客户端删除）
+CREATE TABLE IF NOT EXISTS draft_submissions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  semester_id INT NOT NULL,
+  draft_data JSON NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_draft_user_semester (user_id, semester_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (semester_id) REFERENCES semesters(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 申诉表
@@ -190,8 +232,9 @@ CREATE TABLE IF NOT EXISTS announcements (
   priority ENUM('normal','urgent') DEFAULT 'normal',
   created_by INT,
   college_id INT DEFAULT NULL COMMENT '所属学院ID（仅college_admin发布时使用）',
-  starts_at DATETIME NULL COMMENT '生效开始时间',
-  expires_at DATETIME NULL COMMENT '过期时间',
+    starts_at DATETIME NULL COMMENT '生效开始时间',
+    expires_at DATETIME NULL COMMENT '过期时间',
+    status ENUM('published','withdrawn') NOT NULL DEFAULT 'published' COMMENT '公告状态',
   target_role VARCHAR(200) DEFAULT 'all' COMMENT '目标角色（支持多值，逗号分隔）',
   target_class VARCHAR(100) DEFAULT NULL COMMENT '目标班级（支持多值，逗号分隔）',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -224,6 +267,7 @@ CREATE TABLE IF NOT EXISTS counselor_classes (
 CREATE TABLE IF NOT EXISTS workflow_states (
   id INT AUTO_INCREMENT PRIMARY KEY,
   semester_id INT NOT NULL COMMENT '学期ID',
+  college_id INT DEFAULT NULL COMMENT '班级所属学院ID',
   class_name VARCHAR(50) NOT NULL COMMENT '班级名称',
   stage ENUM('student_filling','class_submitted','counselor_confirmed','college_submitted','finalized') NOT NULL DEFAULT 'student_filling' COMMENT '当前阶段',
   returned_to ENUM('class','counselor','college') DEFAULT NULL COMMENT '退回到哪个阶段',
@@ -233,7 +277,8 @@ CREATE TABLE IF NOT EXISTS workflow_states (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   FOREIGN KEY (semester_id) REFERENCES semesters(id) ON DELETE CASCADE,
   FOREIGN KEY (returned_by) REFERENCES users(id) ON DELETE SET NULL,
-  UNIQUE KEY uk_semester_class (semester_id, class_name)
+  UNIQUE KEY uk_semester_college_class (semester_id, college_id, class_name),
+  KEY idx_workflow_class_scope (college_id, class_name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 指标导入历史表（记录AI解析导入的历史）
@@ -245,10 +290,69 @@ CREATE TABLE IF NOT EXISTS import_histories (
   metrics_count INT DEFAULT 0 COMMENT '导入的指标数量',
   success_metrics INT DEFAULT 0 COMMENT '成功导入的指标数量',
   failed_metrics INT DEFAULT 0 COMMENT '失败的指标数量',
-  status ENUM('pending','completed','failed') DEFAULT 'pending' COMMENT '导入状态',
+  status ENUM('pending','completed','partial','failed') DEFAULT 'pending' COMMENT '导入状态',
   error_message TEXT DEFAULT NULL COMMENT '错误信息',
   metadata JSON DEFAULT NULL COMMENT '元数据（文件名、文件大小等）',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 登录日志表
+CREATE TABLE IF NOT EXISTS login_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  ip VARCHAR(100) DEFAULT NULL,
+  user_agent VARCHAR(255) DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  KEY idx_login_logs_user_created (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 指标审计日志表
+  CREATE TABLE IF NOT EXISTS audit_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  table_name VARCHAR(50) NOT NULL,
+  record_id INT NOT NULL,
+  operation ENUM('INSERT','UPDATE','DELETE','BATCH_UPDATE','BATCH_DELETE','BATCH_ENABLE','BATCH_DISABLE') NOT NULL,
+  old_data JSON DEFAULT NULL,
+  new_data JSON DEFAULT NULL,
+  operator_id INT DEFAULT NULL,
+  record_ids JSON DEFAULT NULL,
+  changes JSON DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_audit_table_record (table_name, record_id),
+  KEY idx_audit_operator_created (operator_id, created_at),
+  KEY idx_audit_created (created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  jti VARCHAR(64) NOT NULL PRIMARY KEY,
+  expires_at DATETIME NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_revoked_tokens_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+  CREATE TABLE IF NOT EXISTS audit_events (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    event_type VARCHAR(80) NOT NULL,
+    actor_id INT NULL,
+    tenant_id INT NULL,
+    request_id VARCHAR(64) NOT NULL,
+    ip VARCHAR(100) NULL,
+    user_agent VARCHAR(255) NULL,
+    outcome ENUM('success','denied','failure') NOT NULL DEFAULT 'success',
+    target_type VARCHAR(50) NULL,
+    target_id VARCHAR(100) NULL,
+    metadata JSON NULL,
+    actor_role VARCHAR(32) NULL,
+    failure_reason VARCHAR(1000) NULL,
+    before_state JSON NULL,
+    after_state JSON NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_audit_events_actor_created (actor_id, created_at),
+    KEY idx_audit_events_tenant_created (tenant_id, created_at),
+    KEY idx_audit_events_type_created (event_type, created_at),
+    KEY idx_audit_events_request (request_id),
+    KEY idx_audit_events_target (target_type, target_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

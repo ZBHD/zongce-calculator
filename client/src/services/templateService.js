@@ -1,15 +1,11 @@
-import axios from 'axios'
+import { createApiClient } from './apiClient'
+import { readStoredUser } from '../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = (import.meta.env && import.meta.env.VITE_API_URL) || '/api'
 
 class TemplateService {
   constructor() {
-    this.ax = axios.create({ baseURL: API })
-    this.ax.interceptors.request.use(cfg => {
-      const t = localStorage.getItem('token')
-      if (t) cfg.headers.Authorization = `Bearer ${t}`
-      return cfg
-    })
+    this.ax = createApiClient(API)
   }
 
   /**
@@ -20,7 +16,7 @@ class TemplateService {
       const templateData = {
         version: "1.0",
         exported_at: new Date().toISOString(),
-        exported_by: JSON.parse(localStorage.getItem('user') || '{}').id,
+        exported_by: readStoredUser().id,
         metadata: {
           total_metrics: metrics.length,
           total_categories: categories.length,
@@ -28,14 +24,17 @@ class TemplateService {
         },
         structure: {
           categories: categories.map(cat => ({
+            id: cat.id,
             name: cat.name,
             level: cat.level,
-            parent_id: cat.parent_id,
+            parent_id: cat.parent_id || null,
+            parent_name: cat.parent_name || categories.find(parent => parent.id === cat.parent_id)?.name || null,
             sort_order: cat.sort_order
           })),
           metrics: metrics.map(metric => ({
             name: metric.name,
-            category_id: metric.category_id,
+            category_id: metric.category_id || null,
+            category_name: metric.category_name || categories.find(cat => cat.id === metric.category_id)?.name || null,
             score_type: metric.score_type,
             score_value: metric.score_value,
             max_score: metric.max_score,
@@ -79,7 +78,7 @@ class TemplateService {
         throw new Error('请选择要导入的文件')
       }
 
-      if (!file.type.includes('json')) {
+      if (!/\.json$/i.test(file.name || '') && file.type !== 'application/json' && file.type !== 'text/json') {
         throw new Error('请上传JSON格式的文件')
       }
 
@@ -121,6 +120,36 @@ class TemplateService {
     }
   }
 
+  async importTemplateFromString(value) {
+    if (typeof value !== 'string' || !value.trim()) throw new Error('请输入模板JSON内容')
+    let templateData
+    try {
+      templateData = JSON.parse(value)
+    } catch (error) {
+      throw new Error('JSON格式不正确：' + error.message)
+    }
+    if (!this.validateTemplateFormat(templateData)) throw new Error('模板格式不正确，请检查文件内容')
+    const data = await this.parseTemplateData(templateData)
+    return { success: true, data, template: templateData }
+  }
+
+  async importTemplateFromUrl(rawUrl) {
+    let url
+    try { url = new URL(rawUrl, window.location.origin) } catch { throw new Error('URL格式不正确') }
+    const configured = ((import.meta.env && import.meta.env.VITE_TEMPLATE_URL_ORIGINS) || '').split(',').map(item => item.trim()).filter(Boolean)
+    const sameOrigin = url.origin === window.location.origin
+    if (url.protocol !== 'https:') {
+      throw new Error('模板URL必须使用HTTPS')
+    }
+    if (!sameOrigin && !configured.includes(url.origin)) {
+      throw new Error('该模板来源不在管理员配置的白名单中')
+    }
+    const response = await fetch(url.href, { credentials: sameOrigin ? 'same-origin' : 'omit' })
+    if (!response.ok) throw new Error(`模板获取失败（${response.status}）`)
+    const text = await response.text()
+    return this.importTemplateFromString(text)
+  }
+
   /**
    * 验证模板格式
    */
@@ -130,20 +159,24 @@ class TemplateService {
     }
 
     if (!Array.isArray(template.structure.categories) ||
-        !Array.isArray(template.structure.metrics)) {
+        !Array.isArray(template.structure.metrics) ||
+        template.structure.categories.length < 1 ||
+        template.structure.metrics.length < 1 ||
+        template.structure.categories.length > 200 ||
+        template.structure.metrics.length > 2000) {
       return false
     }
 
     // 验证分类结构
     for (const category of template.structure.categories) {
-      if (!category.name || typeof category.level !== 'number') {
+      if (!category || !category.name || !Number.isInteger(category.level) || category.level < 1 || category.level > 2) {
         return false
       }
     }
 
     // 验证指标结构
     for (const metric of template.structure.metrics) {
-      if (!metric.name || !metric.category_id) {
+      if (!metric || !metric.name || (!metric.category_id && !metric.category_name)) {
         return false
       }
     }
@@ -165,25 +198,35 @@ class TemplateService {
     const sortedCategories = [...categories].sort((a, b) => a.level - b.level)
 
     for (const category of sortedCategories) {
+      const sourceId = category.id ?? category.temp_id ?? category.name
+      const parentSourceId = category.parent_id ?? category.parentId
+      const parentName = category.parent_name || (parentSourceId ? categories.find(item => (item.id ?? item.temp_id) === parentSourceId)?.name : null)
+      if (category.level === 2 && !parentName) {
+        throw new Error(`分类「${category.name}」缺少可识别的父分类`)
+      }
       const categoryInfo = {
-        id: Math.random().toString(36).substr(2, 9), // 临时ID
+        id: sourceId,
         name: category.name,
         level: category.level,
-        parent_id: category.parent_id || null,
+        parent_id: parentSourceId || null,
+        parent_name: parentName || null,
         sort_order: category.sort_order || 0,
-        tempId: `temp_cat_${Math.random().toString(36).substr(2, 5)}`
+        tempId: `temp_cat_${categoryMap.size}`
       }
 
       categoryMap.set(categoryInfo.tempId, categoryInfo)
+      categoryMap.set(sourceId, categoryInfo)
+      categoryMap.set(categoryInfo.name, categoryInfo)
       categoryHierarchy.push(categoryInfo)
     }
 
     // 构建指标映射（关联到临时分类ID）
-    const parsedMetrics = metrics.map(metric => ({
+    const parsedMetrics = metrics.map((metric, index) => ({
       ...metric,
       id: Math.random().toString(36).substr(2, 9),
-      tempCategoryId: categoryMap.get(metric.category_id)?.tempId || null,
-      tempId: `temp_metric_${Math.random().toString(36).substr(2, 5)}`
+      tempCategoryId: categoryMap.get(metric.category_id)?.tempId || categoryMap.get(metric.category_name)?.tempId || null,
+      category_name: metric.category_name || categoryMap.get(metric.category_id)?.name || '',
+      tempId: `temp_metric_${index}`
     }))
 
     return {
@@ -203,7 +246,7 @@ class TemplateService {
    */
   async applyTemplate(parsedData) {
     try {
-      const user = JSON.parse(localStorage.getItem('user') || '{}')
+      const user = readStoredUser()
 
       // 准备提交数据
       const submitData = {
@@ -211,17 +254,11 @@ class TemplateService {
         categories: parsedData.categories.map(cat => ({
           name: cat.name,
           level: cat.level,
-          parent_name: cat.parent_id ? this.findCategoryNameByTempId(
-            parsedData.categories,
-            cat.parent_id
-          ) : undefined,
+          parent_name: cat.parent_name || (cat.parent_id ? this.findCategoryNameByTempId(parsedData.categories, cat.parent_id) : undefined),
           sort_order: cat.sort_order
         })),
         metrics: parsedData.metrics.map(metric => ({
-          category_name: this.findCategoryNameByTempId(
-            parsedData.categories,
-            metric.tempCategoryId
-          ),
+          category_name: metric.category_name || this.findCategoryNameByTempId(parsedData.categories, metric.tempCategoryId),
           name: metric.name,
           description: metric.description || '',
           score_type: metric.score_type || 'fixed',
@@ -253,7 +290,7 @@ class TemplateService {
    * 根据临时ID查找分类名称
    */
   findCategoryNameByTempId(categories, tempId) {
-    const category = categories.find(cat => cat.tempId === tempId)
+    const category = categories.find(cat => cat.tempId === tempId || cat.id === tempId || cat.name === tempId)
     return category ? category.name : ''
   }
 
@@ -262,8 +299,6 @@ class TemplateService {
    */
   async getPresetTemplates() {
     try {
-      // 这里可以调用后端API获取预设模板
-      // 目前返回模拟数据
       return [
         {
           id: 1,
@@ -272,7 +307,8 @@ class TemplateService {
           category_count: 3,
           metric_count: 25,
           download_count: 156,
-          rating: 4.8
+          rating: 4.8,
+          template: this.buildPresetTemplate('通用综合测评模板', 3, 25)
         },
         {
           id: 2,
@@ -281,7 +317,8 @@ class TemplateService {
           category_count: 4,
           metric_count: 32,
           download_count: 89,
-          rating: 4.6
+          rating: 4.6,
+          template: this.buildPresetTemplate('理工科专业模板', 4, 32)
         },
         {
           id: 3,
@@ -290,7 +327,8 @@ class TemplateService {
           category_count: 3,
           metric_count: 28,
           download_count: 67,
-          rating: 4.7
+          rating: 4.7,
+          template: this.buildPresetTemplate('文科专业模板', 3, 28)
         }
       ]
     } catch (error) {
@@ -304,24 +342,10 @@ class TemplateService {
    */
   async downloadPresetTemplate(templateId) {
     try {
-      // 这里应该调用后端API获取预设模板文件
-      // 目前返回一个示例URL
-      const templateUrls = {
-        1: '/templates/general-metrics.json',
-        2: '/templates/engineering-metrics.json',
-        3: '/templates/humanities-metrics.json'
-      }
-
-      const url = templateUrls[templateId]
-      if (!url) {
-        throw new Error('模板不存在')
-      }
-
-      const response = await this.ax.get(url, {
-        responseType: 'blob'
-      })
-
-      const blob = new Blob([response.data], { type: 'application/json' })
+      const templates = await this.getPresetTemplates()
+      const item = templates.find(template => Number(template.id) === Number(templateId))
+      if (!item?.template) throw new Error('模板不存在')
+      const blob = new Blob([JSON.stringify(item.template, null, 2)], { type: 'application/json' })
       const downloadUrl = window.URL.createObjectURL(blob)
 
       const link = document.createElement('a')
@@ -339,6 +363,26 @@ class TemplateService {
       console.error('下载模板失败:', error)
       throw new Error('下载模板失败')
     }
+  }
+
+  buildPresetTemplate(name, categoryCount, metricCount) {
+    const categories = Array.from({ length: categoryCount }, (_, index) => ({
+      id: `preset-cat-${index + 1}`,
+      name: `${name}-${index + 1}`,
+      level: 1,
+      parent_id: null,
+      parent_name: null,
+      sort_order: index,
+    }))
+    const metrics = Array.from({ length: metricCount }, (_, index) => ({
+      name: `示例指标${index + 1}`,
+      category_id: categories[index % categories.length].id,
+      category_name: categories[index % categories.length].name,
+      score_type: 'fixed', score_value: 1, max_score: 10,
+      description: '请根据本校评分细则调整', sort_order: index,
+      is_deduction: false, is_one_time: false, requires_proof: false,
+    }))
+    return { version: '1.0', exported_at: new Date().toISOString(), exported_by: null, metadata: { name }, structure: { categories, metrics } }
   }
 }
 

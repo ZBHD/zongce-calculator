@@ -2,20 +2,21 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
+import { logoutSession } from '../../services/apiClient'
+import { readStoredUser } from '../../utils/safeUser'
 
 const props = defineProps({ isDark: Boolean })
 const emit = defineEmits(['toggle-theme'])
 const router = useRouter()
 
-function logout() {
-  localStorage.removeItem('token')
-  localStorage.removeItem('user')
+async function logout() {
+  await logoutSession()
   router.push('/login')
 }
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const user = readStoredUser()
 
 const score = ref(null)
 const detail = ref(null)
@@ -74,9 +75,9 @@ function fmtScore(v) {
   return Number(v).toFixed(1)
 }
 
-function scoreColor(v, max) {
-  if (v == null) return '0%'
-  return Math.min(100, Math.round((v / max) * 100)) + '%'
+function scorePercent(v, max) {
+  if (v == null) return 0
+  return Math.min(100, Math.max(0, Math.round((v / max) * 100)))
 }
 </script>
 
@@ -89,7 +90,7 @@ function scoreColor(v, max) {
         <span class="mh-name">{{ user.name || user.student_id }}</span>
       </div>
       <div class="mh-header-actions">
-        <button class="mh-theme-btn" @click="emit('toggle-theme')">
+        <button class="mh-theme-btn" type="button" :aria-label="isDark ? '切换浅色模式' : '切换深色模式'" @click="emit('toggle-theme')">
           <svg v-if="!isDark" width="20" height="20" viewBox="0 0 24 24" fill="none">
             <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.8"/>
             <path d="M12 2v2M12 20v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M2 12h2M20 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
@@ -98,7 +99,7 @@ function scoreColor(v, max) {
             <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
           </svg>
         </button>
-        <button class="mh-logout-btn" @click="logout" title="退出登录">
+        <button class="mh-logout-btn" type="button" @click="logout" title="退出登录" aria-label="退出登录">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
             <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
@@ -126,7 +127,7 @@ function scoreColor(v, max) {
       </div>
       <div class="mh-score-sub">满分 100 分</div>
       <div class="mh-progress-track">
-        <div class="mh-progress-fill" :style="{ width: scoreColor(score, 100) }"></div>
+        <div class="mh-progress-fill" :style="{ '--progress': scorePercent(score, 100) }"></div>
       </div>
     </div>
 
@@ -137,7 +138,7 @@ function scoreColor(v, max) {
         <div class="mh-cat-score">{{ fmtScore(detail?.academic) }}</div>
         <div class="mh-cat-max">/ 60</div>
         <div class="mh-cat-bar">
-          <div class="mh-cat-fill c-academic" :style="{ height: scoreColor(detail?.academic, 60) }"></div>
+          <div class="mh-cat-fill c-academic" :style="{ '--progress': scorePercent(detail?.academic, 60) }"></div>
         </div>
       </div>
       <div class="mh-cat-card">
@@ -145,7 +146,7 @@ function scoreColor(v, max) {
         <div class="mh-cat-score">{{ fmtScore(detail?.moral) }}</div>
         <div class="mh-cat-max">/ 25</div>
         <div class="mh-cat-bar">
-          <div class="mh-cat-fill c-moral" :style="{ height: scoreColor(detail?.moral, 25) }"></div>
+          <div class="mh-cat-fill c-moral" :style="{ '--progress': scorePercent(detail?.moral, 25) }"></div>
         </div>
       </div>
       <div class="mh-cat-card">
@@ -153,7 +154,7 @@ function scoreColor(v, max) {
         <div class="mh-cat-score">{{ fmtScore(detail?.physical) }}</div>
         <div class="mh-cat-max">/ 15</div>
         <div class="mh-cat-bar">
-          <div class="mh-cat-fill c-physical" :style="{ height: scoreColor(detail?.physical, 15) }"></div>
+          <div class="mh-cat-fill c-physical" :style="{ '--progress': scorePercent(detail?.physical, 15) }"></div>
         </div>
       </div>
     </div>
@@ -316,9 +317,11 @@ function scoreColor(v, max) {
   overflow: hidden;
 }
 .mh-progress-fill {
-  height: 100%; border-radius: 2px;
+  width: 100%; height: 100%; border-radius: 2px;
   background: rgba(255,255,255,0.85);
-  transition: width 0.8s cubic-bezier(0.22,1,0.36,1);
+  transform: scaleX(calc(var(--progress, 0) * 0.01));
+  transform-origin: left center;
+  transition: transform 0.8s cubic-bezier(0.22,1,0.36,1);
 }
 
 /* 三项分类 */
@@ -345,8 +348,10 @@ function scoreColor(v, max) {
   border-radius: 2px; overflow: hidden;
 }
 .mh-cat-fill {
-  height: 100%; border-radius: 2px;
-  transition: width 0.8s cubic-bezier(0.22,1,0.36,1);
+  width: 100%; height: 100%; border-radius: 2px;
+  transform: scaleX(calc(var(--progress, 0) * 0.01));
+  transform-origin: left center;
+  transition: transform 0.8s cubic-bezier(0.22,1,0.36,1);
 }
 .c-academic { background: #C8392B; }
 .c-moral    { background: #2E7D52; }

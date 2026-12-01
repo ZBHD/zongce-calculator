@@ -1,23 +1,42 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import axios from 'axios'
+import { createApiClient } from '../services/apiClient'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import ExportJobsPanel from './ExportJobsPanel.vue'
+import { useExportJobs } from '../composables/useExportJobs'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const ax = axios.create({ baseURL: API })
-ax.interceptors.request.use(cfg => {
-  cfg.headers.Authorization = `Bearer ${token()}`
-  return cfg
-})
+const ax = createApiClient(API)
+
+// 大包 ZIP 走异步任务（打包分钟级、下载百兆），小 xlsx 仍走同步接口
+const exportJobs = useExportJobs(API, token)
+const jobsPanel = ref(null)
+const lastCreatedId = ref('')
+
+/** 建一个导出任务并刷新面板；无活跃学期时拒绝。 */
+async function startZipJob(kind, className) {
+  if (!activeSemester.value) { ElMessage.warning('未找到活跃学期'); return }
+  const job = await exportJobs.create({
+    kind,
+    semester_id: activeSemester.value.id,
+    class_name: className || undefined,
+  })
+  if (job) {
+    lastCreatedId.value = job.id
+    jobsPanel.value?.refresh()
+  } else if (exportJobs.error.value) {
+    ElMessage.error(exportJobs.error.value)
+  }
+}
 
 const activeSemester = ref(null)
 const classList = ref([])
 const workflowMap = ref({})
 const loading = ref(false)
+const errorMessage = ref('')
 const acting = ref({})
 const downloading = ref({})
-const packageDownloading = ref(false)
 
 const stageLabel = {
   student_filling: '填报中',
@@ -53,22 +72,26 @@ const allSubmitted = computed(() =>
 
 async function fetchData() {
   loading.value = true
+  errorMessage.value = ''
   try {
-    const semRes = await ax.get('/semesters/active').catch(() => ({ data: {} }))
+    const semRes = await ax.get('/semesters/active')
     activeSemester.value = semRes.data?.data || null
-    if (!activeSemester.value?.id) return
+    if (!activeSemester.value?.id) {
+      errorMessage.value = '暂无可用学期，请先启用学期后再进行审核'
+      return
+    }
     const [classRes, wfRes] = await Promise.all([
-      ax.get('/users/classes').catch(() => ({ data: { data: [] } })),
-      ax.get(`/workflow/overview?semester_id=${activeSemester.value.id}`).catch(() => ({ data: { data: [] } }))
+      ax.get('/users/classes'),
+      ax.get(`/workflow/overview?semester_id=${activeSemester.value.id}`)
     ])
-    classList.value = classRes.data.data || []
+    classList.value = Array.isArray(classRes.data?.data) ? classRes.data.data : []
     const map = {}
-    for (const row of (wfRes.data.data || [])) {
+    for (const row of (Array.isArray(wfRes.data?.data) ? wfRes.data.data : [])) {
       if (row.class_name && row.class_name.trim()) map[row.class_name] = row
     }
     workflowMap.value = map
-  } catch {
-    ElMessage.error('加载数据失败')
+  } catch (error) {
+    errorMessage.value = error?.response?.data?.message || '加载审核数据失败，请稍后重试'
   } finally {
     loading.value = false
   }
@@ -110,24 +133,23 @@ async function reject(className) {
 
 async function downloadSingle(type, className) {
   if (!activeSemester.value?.id) { ElMessage.warning('未找到活跃学期'); return }
+
+  // 两个 ZIP（材料包／佐证材料）是几十到上百兆，同步下载必然撞上前端 20 秒全局
+  // 超时（真实故障：班委导出报 timeout of 20000ms exceeded）。改走异步任务，
+  // 完成后在下方「导出任务」面板里下载。
+  if (type === 'package' || type === 'materials') {
+    await startZipJob(type === 'package' ? 'college-class-package' : 'materials', className)
+    return
+  }
+
   const key = `${type}-${className}`
   downloading.value = { ...downloading.value, [key]: true }
   try {
     const semId = activeSemester.value.id
-    let url, filename
-    if (type === 'ranking') {
-      url = `/export/ranking/${semId}?class_name=${encodeURIComponent(className)}`
-      filename = `${className}_综测排名.xlsx`
-    } else if (type === 'package') {
-      url = `/export/college-class-package/${semId}?class_name=${encodeURIComponent(className)}`
-      filename = `${className}_材料包.zip`
-    } else if (type === 'academic') {
-      url = `/export/academic/${semId}?class_name=${encodeURIComponent(className)}`
-      filename = `${className}_学习成绩排名.xlsx`
-    } else {
-      url = `/export/materials/${semId}?class_name=${encodeURIComponent(className)}`
-      filename = `${className}_佐证材料.zip`
-    }
+    const url = type === 'ranking'
+      ? `/export/ranking/${semId}?class_name=${encodeURIComponent(className)}`
+      : `/export/academic/${semId}?class_name=${encodeURIComponent(className)}`
+    const filename = `${className}_${type === 'ranking' ? '综测排名' : '学习成绩排名'}.xlsx`
     const res = await ax.get(url, { responseType: 'blob' })
     const link = document.createElement('a')
     link.href = URL.createObjectURL(new Blob([res.data]))
@@ -143,20 +165,9 @@ async function downloadSingle(type, className) {
 
 async function downloadCollegePackage() {
   if (!activeSemester.value?.id) { ElMessage.warning('未找到活跃学期'); return }
-  packageDownloading.value = true
-  try {
-    const res = await ax.get(`/export/college-package/${activeSemester.value.id}`, { responseType: 'blob' })
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob([res.data]))
-    link.download = `本学院_综测材料包.zip`
-    link.click()
-    URL.revokeObjectURL(link.href)
-    ElMessage.success('打包下载成功')
-  } catch {
-    ElMessage.error('打包下载失败')
-  } finally {
-    packageDownloading.value = false
-  }
+  // 全院包是本系统里最大的产物（本院所有班级的排名 + 学习成绩 + 全部佐证），
+  // 必须异步。
+  await startZipJob('college-package', '')
 }
 
 onMounted(fetchData)
@@ -181,15 +192,29 @@ onMounted(fetchData)
       </div>
       <button
         class="ca-package-btn"
-        :disabled="packageDownloading || !activeSemester"
+        :disabled="exportJobs.creating.value || !activeSemester"
         @click="downloadCollegePackage"
       >
-        <svg v-if="!packageDownloading" class="ca-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        {{ packageDownloading ? '打包中…' : '下载全院材料包' }}
+        <svg v-if="!exportJobs.creating.value" class="ca-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        {{ exportJobs.creating.value ? '提交中…' : '下载全院材料包' }}
       </button>
     </div>
 
+    <!-- 导出任务面板：ZIP 打包是分钟级的，完成后在这里下载 -->
+    <ExportJobsPanel
+      ref="jobsPanel"
+      class="ca-jobs"
+      :api-base="API"
+      :token="token"
+      :last-created-id="lastCreatedId"
+    />
+
     <div v-if="loading" class="ca-loading">加载中…</div>
+
+    <div v-else-if="errorMessage" class="ca-error" role="alert">
+      <div>{{ errorMessage }}</div>
+      <button class="ca-btn ca-btn-approve" type="button" @click="fetchData">重试</button>
+    </div>
 
     <div v-else-if="!classList.length" class="ca-empty">
       <div class="ca-empty-icon">◎</div>
@@ -233,7 +258,7 @@ onMounted(fetchData)
         <!-- 进度条（来自 WorkflowProgress） -->
         <div class="ca-bar-wrap" v-if="workflowMap[cls]">
           <div class="ca-bar-track">
-            <div class="ca-bar-fill" :style="{ width: stagePercent(workflowMap[cls]?.stage) + '%' }"></div>
+            <div class="ca-bar-fill" :style="{ '--progress': stagePercent(workflowMap[cls]?.stage) + '%' }"></div>
           </div>
           <div class="ca-bar-steps">
             <span
@@ -249,11 +274,11 @@ onMounted(fetchData)
         <div class="ca-row-actions">
           <button
             class="ca-btn ca-btn-pkg"
-            :disabled="!activeSemester || downloading[`package-${cls}`]"
+            :disabled="!activeSemester || exportJobs.creating.value"
             @click="downloadSingle('package', cls)"
           >
-            <svg v-if="!downloading[`package-${cls}`]" class="ca-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            {{ downloading[`package-${cls}`] ? '打包中…' : '一键下载' }}
+            <svg v-if="!exportJobs.creating.value" class="ca-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            {{ exportJobs.creating.value ? '提交中…' : '一键下载' }}
           </button>
           <button
             class="ca-btn"
@@ -273,11 +298,11 @@ onMounted(fetchData)
           </button>
           <button
             class="ca-btn ca-btn-zip"
-            :disabled="!activeSemester || downloading[`materials-${cls}`]"
+            :disabled="!activeSemester || exportJobs.creating.value"
             @click="downloadSingle('materials', cls)"
           >
-            <svg v-if="!downloading[`materials-${cls}`]" class="ca-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            {{ downloading[`materials-${cls}`] ? '…' : '佐证材料' }}
+            <svg v-if="!exportJobs.creating.value" class="ca-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            {{ exportJobs.creating.value ? '…' : '佐证材料' }}
           </button>
         </div>
       </div>
@@ -297,6 +322,9 @@ onMounted(fetchData)
 .ca-semester { font-size: 13px; color: var(--text-3); }
 .ca-semester strong { color: var(--text-1); }
 .ca-no-sem { color: #ef4444; }
+
+/* 导出任务面板：没有任务时不占视觉重量（内部自带「暂无导出任务」占位） */
+.ca-jobs { margin-bottom: 20px; }
 
 .ca-package-bar {
   display: flex;
@@ -340,7 +368,9 @@ onMounted(fetchData)
 .ca-package-btn:hover:not(:disabled) { opacity: 0.85; }
 .ca-package-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-.ca-loading, .ca-empty { color: var(--text-2); padding: 40px 0; text-align: center; font-size: 14px; }
+.ca-loading, .ca-empty, .ca-error { color: var(--text-2); padding: 40px 0; text-align: center; font-size: 14px; }
+.ca-error { color: #b42318; }
+.ca-error .ca-btn { margin-top: 14px; }
 .ca-empty-icon { font-size: 28px; margin-bottom: 10px; }
 
 .ca-list { display: flex; flex-direction: column; gap: 10px; animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.08s both; }
@@ -370,7 +400,7 @@ onMounted(fetchData)
 /* 进度条样式（来自 WorkflowProgress） */
 .ca-bar-wrap { margin-bottom: 12px; }
 .ca-bar-track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; margin-bottom: 8px; }
-.ca-bar-fill { height: 100%; background: var(--accent, #C8392B); border-radius: 2px; transition: width 0.5s cubic-bezier(0.22,1,0.36,1); }
+.ca-bar-fill { width: 100%; height: 100%; background: var(--accent, #C8392B); border-radius: 2px; transform: scaleX(var(--progress, 0%)); transform-origin: left center; transition: transform 0.5s cubic-bezier(0.22,1,0.36,1); will-change: transform; }
 .ca-bar-steps { display: flex; justify-content: space-between; }
 .ca-step { font-size: 10px; color: var(--text-3); transition: color 0.2s; }
 .ca-step.active { color: var(--text-1); font-weight: 600; }

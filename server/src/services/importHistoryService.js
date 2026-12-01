@@ -1,5 +1,81 @@
 const pool = require('../config/db');
 
+const MAX_PAGE = 100000;
+const MAX_LIMIT = 100;
+const VALID_STATUSES = new Set(['pending', 'completed', 'partial', 'failed']);
+
+function normalizeScope(scopeOrUserId, legacyCollegeId = null) {
+  if (scopeOrUserId && typeof scopeOrUserId === 'object') {
+    return {
+      role: scopeOrUserId.role || 'self',
+      userId: scopeOrUserId.userId ?? scopeOrUserId.id ?? null,
+      collegeId: scopeOrUserId.collegeId ?? scopeOrUserId.college_id ?? null,
+    };
+  }
+  return {
+    role: legacyCollegeId ? 'college_admin' : 'self',
+    userId: scopeOrUserId ?? null,
+    collegeId: legacyCollegeId ?? null,
+  };
+}
+
+function normalizePagination(page = 1, limit = 20) {
+  const p = Number(page);
+  const l = Number(limit);
+  if (!Number.isSafeInteger(p) || p < 1 || p > MAX_PAGE
+    || !Number.isSafeInteger(l) || l < 1 || l > MAX_LIMIT) {
+    throw new Error('分页参数无效');
+  }
+  return { page: p, limit: l, offset: (p - 1) * l };
+}
+
+function appendScope(where, params, scope) {
+  if (scope.role === 'school_admin') {
+    return;
+  }
+  if (scope.role === 'college_admin') {
+    if (scope.collegeId === null || scope.collegeId === undefined) {
+      where.push('ih.user_id = ?');
+      params.push(scope.userId);
+    } else {
+      where.push('ih.college_id = ?');
+      params.push(scope.collegeId);
+    }
+    return;
+  }
+  where.push('ih.user_id = ?');
+  params.push(scope.userId);
+}
+
+function parseMetadata(value) {
+  if (!value) return {};
+  if (typeof value === 'object') return value;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function formatHistory(history) {
+  return {
+    id: history.id,
+    user_id: history.user_id,
+    operator_name: history.operator_name,
+    operator_role: history.operator_role,
+    college_id: history.college_id,
+    categories_count: history.categories_count,
+    metrics_count: history.metrics_count,
+    success_metrics: history.success_metrics,
+    failed_metrics: history.failed_metrics,
+    status: history.status,
+    error_message: history.error_message,
+    metadata: parseMetadata(history.metadata),
+    created_at: history.created_at,
+  };
+}
+
 /**
  * 创建导入历史记录
  */
@@ -15,7 +91,17 @@ async function createImportHistory(data) {
       status = 'completed',
       error_message = null,
       metadata = {}
-    } = data;
+      } = data;
+
+    if (!Number.isSafeInteger(Number(user_id)) || Number(user_id) < 1) {
+      throw new Error('操作用户ID无效');
+    }
+    if (!VALID_STATUSES.has(status)) throw new Error('导入状态无效');
+    for (const count of [categories_count, metrics_count, success_metrics, failed_metrics]) {
+      if (!Number.isSafeInteger(Number(count)) || Number(count) < 0 || Number(count) > 100000) {
+        throw new Error('导入数量无效');
+      }
+    }
 
     const [result] = await pool.query(
       `INSERT INTO import_histories (
@@ -45,27 +131,25 @@ async function createImportHistory(data) {
 /**
  * 获取用户的导入历史列表
  */
-async function getImportHistories(userId, page = 1, limit = 20, filters = {}) {
+async function getImportHistories(scopeOrUserId, page = 1, limit = 20, filters = {}) {
   try {
-    const offset = (page - 1) * limit;
+    const pagination = normalizePagination(page, limit);
+    const scope = normalizeScope(scopeOrUserId);
+    const where = ['1=1'];
+    const params = [];
+    appendScope(where, params, scope);
     let query = `
       SELECT ih.*,
-             u.username as operator_name,
+             u.name as operator_name,
              u.role as operator_role
       FROM import_histories ih
       LEFT JOIN users u ON u.id = ih.user_id
-      WHERE 1=1
+      WHERE ${where.join(' AND ')}
     `;
-    const params = [];
-
-    // 按用户筛选
-    if (userId) {
-      query += ' AND ih.user_id = ?';
-      params.push(userId);
-    }
 
     // 按状态筛选
     if (filters.status) {
+      if (!VALID_STATUSES.has(filters.status)) throw new Error('状态参数无效');
       query += ' AND ih.status = ?';
       params.push(filters.status);
     }
@@ -88,32 +172,29 @@ async function getImportHistories(userId, page = 1, limit = 20, filters = {}) {
 
     // 排序和分页
     query += ' ORDER BY ih.created_at DESC LIMIT ? OFFSET ?';
-    params.push(parseInt(limit), parseInt(offset));
+    params.push(pagination.limit, pagination.offset);
 
     const [histories] = await pool.query(query, params);
 
     // 获取总数
-    let countQuery = 'SELECT COUNT(*) as total FROM import_histories WHERE 1=1';
+    const countWhere = ['1=1'];
     const countParams = [];
-
-    if (userId) {
-      countQuery += ' AND user_id = ?';
-      countParams.push(userId);
-    }
+    appendScope(countWhere, countParams, scope);
+    let countQuery = `SELECT COUNT(*) as total FROM import_histories ih WHERE ${countWhere.join(' AND ')}`;
     if (filters.status) {
-      countQuery += ' AND status = ?';
+      countQuery += ' AND ih.status = ?';
       countParams.push(filters.status);
     }
     if (filters.startDate) {
-      countQuery += ' AND DATE(created_at) >= ?';
+      countQuery += ' AND DATE(ih.created_at) >= ?';
       countParams.push(filters.startDate);
     }
     if (filters.endDate) {
-      countQuery += ' AND DATE(created_at) <= ?';
+      countQuery += ' AND DATE(ih.created_at) <= ?';
       countParams.push(filters.endDate);
     }
     if (filters.collegeId) {
-      countQuery += ' AND college_id = ?';
+      countQuery += ' AND ih.college_id = ?';
       countParams.push(filters.collegeId);
     }
 
@@ -121,28 +202,14 @@ async function getImportHistories(userId, page = 1, limit = 20, filters = {}) {
     const total = countResult[0].total;
 
     // 格式化返回数据
-    const formattedHistories = histories.map(history => ({
-      id: history.id,
-      user_id: history.user_id,
-      operator_name: history.operator_name,
-      operator_role: history.operator_role,
-      college_id: history.college_id,
-      categories_count: history.categories_count,
-      metrics_count: history.metrics_count,
-      success_metrics: history.success_metrics,
-      failed_metrics: history.failed_metrics,
-      status: history.status,
-      error_message: history.error_message,
-      metadata: history.metadata ? JSON.parse(history.metadata) : {},
-      created_at: history.created_at
-    }));
+    const formattedHistories = histories.map(formatHistory);
 
     return {
       histories: formattedHistories,
       total,
-      page,
-      limit,
-      pages: Math.ceil(total / limit)
+      page: pagination.page,
+      limit: pagination.limit,
+      pages: Math.ceil(total / pagination.limit)
     };
   } catch (error) {
     console.error('[importHistoryService] getImportHistories error:', error);
@@ -157,7 +224,7 @@ async function getImportHistoryById(id) {
   try {
     const [histories] = await pool.query(
       `SELECT ih.*,
-       u.username as operator_name,
+       u.name as operator_name,
        u.role as operator_role
        FROM import_histories ih
        LEFT JOIN users u ON u.id = ih.user_id
@@ -169,22 +236,7 @@ async function getImportHistoryById(id) {
       return null;
     }
 
-    const history = histories[0];
-    return {
-      id: history.id,
-      user_id: history.user_id,
-      operator_name: history.operator_name,
-      operator_role: history.operator_role,
-      college_id: history.college_id,
-      categories_count: history.categories_count,
-      metrics_count: history.metrics_count,
-      success_metrics: history.success_metrics,
-      failed_metrics: history.failed_metrics,
-      status: history.status,
-      error_message: history.error_message,
-      metadata: history.metadata ? JSON.parse(history.metadata) : {},
-      created_at: history.created_at
-    };
+    return formatHistory(histories[0]);
   } catch (error) {
     console.error('[importHistoryService] getImportHistoryById error:', error);
     throw error;
@@ -196,6 +248,7 @@ async function getImportHistoryById(id) {
  */
 async function updateImportHistoryStatus(id, status, error_message = null) {
   try {
+    if (!VALID_STATUSES.has(status)) throw new Error('导入状态无效');
     const updates = ['status = ?'];
     const values = [status];
 
@@ -221,8 +274,9 @@ async function updateImportHistoryStatus(id, status, error_message = null) {
 /**
  * 统计导入历史报告
  */
-async function getImportStatistics(userId = null, collegeId = null) {
+async function getImportStatistics(scopeOrUserId = null, legacyCollegeId = null) {
   try {
+    const scope = normalizeScope(scopeOrUserId, legacyCollegeId);
     let query = `
       SELECT
         COUNT(*) as total_imports,
@@ -234,19 +288,13 @@ async function getImportStatistics(userId = null, collegeId = null) {
         COUNT(CASE WHEN status = 'completed' THEN 1 END) as completed_count,
         COUNT(CASE WHEN status = 'partial' THEN 1 END) as partial_count,
         COUNT(CASE WHEN status = 'failed' THEN 1 END) as failed_count
-      FROM import_histories
+      FROM import_histories ih
       WHERE 1=1
     `;
     const params = [];
-
-    if (userId) {
-      query += ' AND user_id = ?';
-      params.push(userId);
-    }
-    if (collegeId) {
-      query += ' AND college_id = ?';
-      params.push(collegeId);
-    }
+    const scopeWhere = [];
+    appendScope(scopeWhere, params, scope);
+    if (scopeWhere.length) query += ` AND ${scopeWhere.join(' AND ')}`;
 
     const [stats] = await pool.query(query, params);
 
@@ -256,19 +304,13 @@ async function getImportStatistics(userId = null, collegeId = null) {
         DATE(created_at) as date,
         COUNT(*) as count,
         SUM(metrics_count) as metrics_added
-      FROM import_histories
-      WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+      FROM import_histories ih
+      WHERE ih.created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
     `;
     const dailyParams = [];
-
-    if (userId) {
-      dailyQuery += ' AND user_id = ?';
-      dailyParams.push(userId);
-    }
-    if (collegeId) {
-      dailyQuery += ' AND college_id = ?';
-      dailyParams.push(collegeId);
-    }
+    const dailyScopeWhere = [];
+    appendScope(dailyScopeWhere, dailyParams, scope);
+    if (dailyScopeWhere.length) dailyQuery += ` AND ${dailyScopeWhere.join(' AND ')}`;
 
     dailyQuery += ' GROUP BY DATE(created_at) ORDER BY date DESC';
 

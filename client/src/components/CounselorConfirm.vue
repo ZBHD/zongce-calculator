@@ -1,9 +1,10 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import axios from 'axios'
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+import { readStoredUser } from '../utils/safeUser'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const user = readStoredUser()
 const classes = ref([])
 const semId = ref(null)
 const submitting = ref(false)

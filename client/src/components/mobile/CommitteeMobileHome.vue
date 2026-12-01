@@ -2,18 +2,21 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
+import MobileExportJobs from './MobileExportJobs.vue'
+import { useExportJobs } from '../../composables/useExportJobs'
+import { logoutSession } from '../../services/apiClient'
+import { readStoredUser } from '../../utils/safeUser'
 
 const props = defineProps({ isDark: Boolean })
 const emit = defineEmits(['toggle-theme'])
 const router = useRouter()
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const user = readStoredUser()
 
-function logout() {
-  localStorage.removeItem('token')
-  localStorage.removeItem('user')
+async function logout() {
+  await logoutSession()
   router.push('/login')
 }
 
@@ -24,22 +27,8 @@ const stats = ref({ pending: 0, appealing: 0, approved: 0, rejected: 0, total: 0
 const announcements = ref([])
 const semId = ref(null)
 const semName = ref('')
-
-const stageLabel = {
-  student_filling:    '填报中',
-  class_submitted:    '已提交辅导员',
-  counselor_confirmed:'辅导员已确认',
-  college_submitted:  '院已提交',
-  finalized:          '已完成',
-}
-const stageStep = {
-  student_filling:    0,
-  class_submitted:    1,
-  counselor_confirmed:2,
-  college_submitted:  3,
-  finalized:          4,
-}
-const stageSteps = ['填报', '已提交', '已确认', '院提交', '完成']
+// 班委本人也是学生：申报通过后要能看到自己的综测得分，此前班委端没有任何成绩入口。
+const myScore = ref(null)
 
 const now = new Date()
 function greeting() {
@@ -51,6 +40,27 @@ function greeting() {
   return '晚上好'
 }
 
+const SCORE_CATS = [
+  { key: 'academic', label: '学习成绩',     max: 60, color: '#1A6EA8' },
+  { key: 'moral',    label: '思想道德素质', max: 25, color: '#C8392B' },
+  { key: 'physical', label: '体美劳素质',   max: 15, color: '#2E7D52' },
+]
+const scoreCats = computed(() => SCORE_CATS.map(cat => {
+  const value = Number(myScore.value?.[cat.key] ?? 0)
+  return { ...cat, value, ratio: Math.max(0, Math.min(1, value / cat.max)) }
+}))
+const scoreTotal = computed(() => (myScore.value ? Number(myScore.value.total).toFixed(2) : '—'))
+
+async function fetchMyScore() {
+  if (!user.id || !semId.value) return
+  try {
+    const { data } = await axios.get(`${API}/calculate/from-db/${user.id}/${semId.value}`, {
+      headers: { Authorization: `Bearer ${token()}` }
+    })
+    if (data.success) myScore.value = data.data
+  } catch { /* 成绩取不到时不影响首页其它区块 */ }
+}
+
 async function fetchData() {
   loading.value = true
   try {
@@ -59,6 +69,7 @@ async function fetchData() {
     }).catch(() => ({ data: {} }))
     semId.value = semRes.data?.data?.id
     semName.value = semRes.data?.data?.name || `学期${semId.value}`
+    void fetchMyScore()
     if (!semId.value || !user.class_name) return
 
     const params = new URLSearchParams()
@@ -109,40 +120,57 @@ function goAudit(auditTab) {
 }
 
 // ── 下载 ──────────────────────────────────────────────────
+// 佐证材料 ZIP 一个班上百兆，且**手机多半在校园网外**，同步下载必然撞上前端
+// axios 的 20 秒全局超时（真实故障：timeout of 20000ms exceeded）。改走异步任务，
+// 完成后在这一区直接点「下载」（走原生 <a download>，不受超时限制）。
+const exportJobs = useExportJobs(API, token)
+const jobsRef = ref(null)
+const lastCreatedId = ref('')
+
 const downloading = ref('')
 async function download(type) {
   if (!semId.value || downloading.value) return
+
+  // 两个 xlsx 只有几十 KB，毫秒级返回，保持同步下载（更快、无需等待）
+  if (type === 'materials') {
+    if (!user.class_name) { alert('账号未绑定班级'); return }
+    const job = await exportJobs.create({
+      kind: 'materials', semester_id: semId.value, class_name: user.class_name,
+    })
+    if (job) {
+      lastCreatedId.value = job.id
+      jobsRef.value?.refresh()
+    } else {
+      alert(exportJobs.error.value || '导出失败')
+    }
+    return
+  }
+
   downloading.value = type
   try {
     const classParam = user.class_name ? `?class_name=${encodeURIComponent(user.class_name)}` : ''
     const urlMap = {
-      ranking:   `/export/ranking/${semId.value}${classParam}`,
-      academic:  `/export/academic/${semId.value}${classParam}`,
-      materials: `/export/materials/${semId.value}${classParam}`,
+      ranking:  `/export/ranking/${semId.value}${classParam}`,
+      academic: `/export/academic/${semId.value}${classParam}`,
     }
     const nameMap = {
-      ranking:   `${user.class_name}${semName.value}综合测评成绩排名.xlsx`,
-      academic:  `${user.class_name}${semName.value}学习成绩排名.xlsx`,
-      materials: `${user.class_name}${semName.value}佐证材料.zip`,
+      ranking:  `${user.class_name}${semName.value}综合测评成绩排名.xlsx`,
+      academic: `${user.class_name}${semName.value}学习成绩排名.xlsx`,
     }
     const res = await axios.get(`${API}${urlMap[type]}`, {
       responseType: 'blob',
       headers: { Authorization: `Bearer ${token()}` }
     })
-    // 检查是否返回了错误 JSON
     if (res.data.type === 'application/json') {
       const text = await res.data.text()
-      const json = JSON.parse(text)
-      throw new Error(json.message || '导出失败')
+      throw new Error(JSON.parse(text).message || '导出失败')
     }
     const url = URL.createObjectURL(res.data)
     const a = document.createElement('a')
     a.href = url; a.download = nameMap[type]; a.click()
     URL.revokeObjectURL(url)
   } catch (e) {
-    const msg = e.message || (e.response?.status === 403 ? '权限不足' : '导出失败')
-    alert(msg)
-    console.error('[Download]', e)
+    alert(e.message || (e.response?.status === 403 ? '权限不足' : '导出失败'))
   }
   downloading.value = ''
 }
@@ -196,22 +224,32 @@ async function download(type) {
       </div>
     </div>
 
-    <!-- 工作流阶段 -->
+    <!-- 我的综测成绩：班委本人也是学生，申报通过后得有地方看分。
+         原先这里是「工作流进度」阶段条，对班委没什么用 —— 换成成绩展示。 -->
     <section class="cmh-section">
-      <div class="cmh-section-label">工作流进度</div>
-      <div class="cmh-stage-bar">
-        <div class="cmh-stage-track"></div>
-        <div
-          v-for="(s, i) in stageSteps"
-          :key="i"
-          class="cmh-stage-step"
-          :class="{ active: i <= (stageStep[wf?.stage] ?? 0), current: i === (stageStep[wf?.stage] ?? 0) }"
-        >
-          <div class="cmh-step-dot"></div>
-          <div class="cmh-step-label">{{ s }}</div>
+      <div class="cmh-section-label">我的综测成绩</div>
+      <div class="cmh-score-card">
+        <div class="cmh-score-head">
+          <div class="cmh-score-total">
+            <span class="cmh-score-num">{{ scoreTotal }}</span>
+            <span class="cmh-score-unit">分</span>
+          </div>
+          <div class="cmh-score-meta">
+            已通过 {{ myScore?.approvedCount ?? 0 }} 项
+            <span class="cmh-score-sem" v-if="semName"> · {{ semName }}</span>
+          </div>
+        </div>
+        <div v-for="cat in scoreCats" :key="cat.key" class="cmh-score-row">
+          <span class="cmh-score-cat">{{ cat.label }}</span>
+          <div class="cmh-score-bar">
+            <div class="cmh-score-fill" :style="{ '--p': cat.ratio, '--c': cat.color }"></div>
+          </div>
+          <span class="cmh-score-val">{{ cat.value }}<i>/{{ cat.max }}</i></span>
+        </div>
+        <div v-if="!myScore || !myScore.approvedCount" class="cmh-score-empty">
+          本学期还没有审核通过的申报，通过后这里会显示得分
         </div>
       </div>
-      <div class="cmh-stage-name">{{ stageLabel[wf?.stage] || '填报中' }}</div>
     </section>
 
     <!-- 快捷审核入口 -->
@@ -269,11 +307,13 @@ async function download(type) {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>{{ downloading === 'academic' ? '下载中…' : '学习成绩排名（Excel）' }}</span>
         </button>
-        <button class="cmh-dl-row" :disabled="!!downloading" @click="download('materials')">
+        <button class="cmh-dl-row" :disabled="!!downloading || exportJobs.creating.value" @click="download('materials')">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span>{{ downloading === 'materials' ? '下载中…' : '佐证材料压缩包（ZIP）' }}</span>
+          <span>{{ exportJobs.creating.value ? '提交中…' : '佐证材料压缩包（ZIP）' }}</span>
         </button>
       </div>
+      <!-- 打包是分钟级的，完成后在这里下载；文件保留 6 小时 -->
+      <MobileExportJobs ref="jobsRef" class="cmh-jobs" :api-base="API" :token="token" :last-created-id="lastCreatedId" />
     </section>
 
     <!-- 公告 -->
@@ -388,7 +428,7 @@ async function download(type) {
   margin: 16px 20px 0;
   padding: 12px 14px;
   background: rgba(200,57,43,0.08);
-  border-left: 3px solid #C8392B;
+  border: 1px solid rgba(200,57,43,0.35);
   border-radius: 0 8px 8px 0;
   animation: fadeUp 0.35s cubic-bezier(0.22,1,0.36,1) 0.05s both;
 }
@@ -407,6 +447,23 @@ async function download(type) {
 .cmh-return-text  { font-size: 12px; color: #C8392B; line-height: 1.5; }
 
 /* ── 通用 section ── */
+/* ── 我的综测成绩 ── */
+.cmh-score-card { margin-top: 10px; padding: 16px 16px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--card, var(--bg)); }
+.cmh-score-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.cmh-score-total { display: flex; align-items: baseline; gap: 2px; }
+.cmh-score-num { font-size: 30px; font-weight: 700; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; }
+.cmh-score-unit { font-size: 12px; color: var(--text-faint); margin-left: 3px; }
+.cmh-score-meta { font-size: 11px; color: var(--text-faint); text-align: right; }
+.cmh-score-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.cmh-score-cat { flex: none; width: 78px; font-size: 12px; color: var(--text-muted); }
+.cmh-score-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.cmh-score-fill { width: 100%; height: 100%; border-radius: 3px; background: var(--c); transform: scaleX(var(--p, 0)); transform-origin: left center; transition: transform 0.55s cubic-bezier(0.22,1,0.36,1); }
+/* 0 分也留一点可见的底，否则整条看起来像「没渲染」 */
+.cmh-score-bar { position: relative; }
+.cmh-score-val { flex: none; width: 62px; text-align: right; font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+.cmh-score-val i { font-style: normal; color: var(--text-faint); font-size: 10px; }
+.cmh-score-empty { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-faint); line-height: 1.5; }
+
 .cmh-section {
   padding: 22px 20px 0;
   animation: fadeUp 0.38s cubic-bezier(0.22,1,0.36,1) 0.08s both;
@@ -586,6 +643,9 @@ async function download(type) {
 }
 .cmh-sc-label { font-size: 14px; color: var(--text); flex: 1; }
 .cmh-sc-arrow { color: var(--text-faint); flex-shrink: 0; }
+
+/* 导出任务列表：与「导出下载」同一区块，紧跟在三个按钮下面 */
+.cmh-jobs { margin-top: 10px; }
 
 /* ── 下载区 ── */
 .cmh-dl-list { display: flex; flex-direction: column; }

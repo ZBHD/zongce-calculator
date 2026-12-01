@@ -1,8 +1,11 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import axios from 'axios'
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const token = () => localStorage.getItem('token')
+import { createApiClient } from '../services/apiClient'
+const API = import.meta.env.VITE_API_URL || '/api'
+// 必须走 createApiClient：它会带上 withCredentials、剥掉 "Bearer null"，并为写请求
+// 注入 X-CSRF-Token。原来用裸 axios 手拼 Authorization，在 cookie-only 部署下
+// 写操作（新增/删除/Excel 导入）会因缺少 CSRF 令牌被服务端拒绝。
+const ax = createApiClient(API)
 const list = ref([])
 const counselors = ref([])
 const classes = ref([])
@@ -13,9 +16,9 @@ const importing = ref(false)
 
 async function fetchData() {
   const [ccRes, usersRes, classRes] = await Promise.all([
-    axios.get(`${API}/counselor-classes`, { headers: { Authorization: `Bearer ${token()}` } }),
-    axios.get(`${API}/users?role=counselor&pageSize=200`, { headers: { Authorization: `Bearer ${token()}` } }),
-    axios.get(`${API}/users/classes`, { headers: { Authorization: `Bearer ${token()}` } }).catch(() => ({ data: { data: [] } }))
+    ax.get('/counselor-classes'),
+    ax.get('/users', { params: { role: 'counselor', pageSize: 200 } }),
+    ax.get('/users/classes').catch(() => ({ data: { data: [] } }))
   ])
   list.value = ccRes.data.data || []
   counselors.value = usersRes.data.data || []
@@ -25,14 +28,14 @@ async function save() {
   if (!form.value.counselor_id || !form.value.class_name) return
   saving.value = true
   try {
-    await axios.post(`${API}/counselor-classes`, form.value, { headers: { Authorization: `Bearer ${token()}` } })
+    await ax.post('/counselor-classes', form.value)
     showForm.value = false; form.value = { counselor_id: '', class_name: '' }
     await fetchData()
   } catch (e) { alert(e.response?.data?.message || '保存失败') } finally { saving.value = false }
 }
 async function remove(id) {
   if (!confirm('确定删除该关联？')) return
-  await axios.delete(`${API}/counselor-classes/${id}`, { headers: { Authorization: `Bearer ${token()}` } })
+  await ax.delete(`/counselor-classes/${id}`)
   await fetchData()
 }
 async function onImport(e) {
@@ -40,7 +43,7 @@ async function onImport(e) {
   importing.value = true
   try {
     const fd = new FormData(); fd.append('file', file)
-    const { data } = await axios.post(`${API}/counselor-classes/batch-import`, fd, { headers: { Authorization: `Bearer ${token()}`, 'Content-Type': 'multipart/form-data' } })
+    const { data } = await ax.post('/counselor-classes/batch-import', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
     alert(`导入完成：新增 ${data.created}，跳过 ${data.skipped}，失败 ${data.errors?.length || 0} 条`)
     await fetchData()
   } catch (e) { alert(e.response?.data?.message || '导入失败') } finally { importing.value = false; e.target.value = '' }
@@ -52,7 +55,7 @@ onMounted(fetchData)
     <div class="cc-header">
       <h2 class="cc-title">辅导员-班级配置</h2>
       <div class="cc-actions">
-        <label class="cc-import-btn">{{ importing ? '导入中...' : 'Excel导入' }}<input type="file" accept=".xlsx,.xls" @change="onImport" style="display:none" :disabled="importing" /></label>
+        <label class="cc-import-btn">{{ importing ? '导入中...' : 'Excel导入' }}<input type="file" accept=".xlsx" @change="onImport" style="display:none" :disabled="importing" /></label>
         <button class="cc-add-btn" @click="showForm=true">＋ 新增关联</button>
       </div>
     </div>

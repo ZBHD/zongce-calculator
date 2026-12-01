@@ -844,7 +844,7 @@ git commit -m "feat: rename project to 综测智评平台"
 git push
 
 # 2. 登录服务器，执行迁移（仅第一次部署需要）
-ssh root@123.56.5.107
+ssh root@<YOUR_SERVER_IP>
 mysql -u <user> -p zongce_db < /www/wwwroot/zongce/server/migrate_add_archived.sql
 
 # 3. 执行部署脚本

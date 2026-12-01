@@ -1,5 +1,6 @@
 <script setup>
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+import { readStoredUser } from '../utils/safeUser'
+const user = readStoredUser()
 const now = new Date()
 
 function greeting() {

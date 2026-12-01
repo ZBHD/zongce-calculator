@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import axios from 'axios'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 
 const stageLabel = {
   student_filling: '填报中',

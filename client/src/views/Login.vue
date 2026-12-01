@@ -1,20 +1,19 @@
 <script setup>
 import { ref, reactive } from 'vue'
+import { writeStoredUser } from '../utils/safeUser'
 import BeianFooter from '../components/BeianFooter.vue'
 import { useRouter } from 'vue-router'
-import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import api from '../services/apiClient'
 
 const router = useRouter()
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-
 const loginForm = reactive({ student_id: '', password: '' })
 const loading = ref(false)
 
 const pwdDialog = ref(false)
 const pwdForm = reactive({ new_password: '', confirm_password: '' })
 const pwdLoading = ref(false)
-let pendingUserId = null
+const newPasswordInput = ref(null)
 let pendingToken = null
 let pendingUser = null
 
@@ -25,7 +24,10 @@ async function handleLogin() {
   }
   loading.value = true
   try {
-    const { data } = await axios.post(`${API}/auth/login`, {
+    // Prevent a previous account's bearer token from shadowing the new cookie session.
+    localStorage.removeItem('token')
+    localStorage.removeItem('user')
+    const { data } = await api.post('/auth/login', {
       student_id: loginForm.student_id,
       password: loginForm.password,
     })
@@ -34,18 +36,19 @@ async function handleLogin() {
       return
     }
     if (data.is_first_login) {
-      pendingUserId = data.user.id
       pendingToken = data.token
       pendingUser = data.user
       pwdDialog.value = true
+      requestAnimationFrame(() => newPasswordInput.value?.focus())
     } else {
-      localStorage.setItem('token', data.token)
-      localStorage.setItem('user', JSON.stringify(data.user))
+      if (data.token) localStorage.setItem('token', data.token)
+      else localStorage.removeItem('token')
+      writeStoredUser(data.user)
       ElMessage.success('登录成功')
       const role = data.user.role
       const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768
       const ROLE_HOME_MOBILE = { student: '/m/home', class_committee: '/m/committee/home', counselor: '/m/counselor/home' }
-      const ROLE_HOME = { student: '/student/welcome', class_committee: '/committee/dashboard', counselor: '/counselor/dashboard', college_admin: '/college/dashboard', school_admin: '/school/dashboard' }
+      const ROLE_HOME = { student: '/student/welcome', class_committee: '/committee/dashboard', counselor: '/counselor/dashboard', college_admin: '/college/dashboard', school_admin: '/school/dashboard', super_admin: '/platform/dashboard' }
       if (isMobile && ROLE_HOME_MOBILE[role]) { router.push(ROLE_HOME_MOBILE[role]); return }
       router.push(ROLE_HOME[role] || '/student/welcome')
     }
@@ -82,19 +85,21 @@ async function handleChangePassword() {
   }
   pwdLoading.value = true
   try {
-    const cpRes = await axios.post(`${API}/auth/change-password`,
-      { user_id: pendingUserId, new_password: pwdForm.new_password },
-      { headers: { Authorization: `Bearer ${pendingToken}` } }
+    const authHeader = pendingToken ? { Authorization: `Bearer ${pendingToken}` } : {}
+    const cpRes = await api.post('/auth/change-password',
+      { old_password: loginForm.password, new_password: pwdForm.new_password },
+      { headers: authHeader }
     )
     const finalToken = cpRes.data?.token || pendingToken
-    localStorage.setItem('token', finalToken)
-    localStorage.setItem('user', JSON.stringify(pendingUser))
+    if (finalToken) localStorage.setItem('token', finalToken)
+    else localStorage.removeItem('token')
+    writeStoredUser(pendingUser)
     ElMessage.success('密码已更新，欢迎使用')
     pwdDialog.value = false
     const role = pendingUser.role
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768
     const ROLE_HOME_MOBILE = { student: '/m/home', class_committee: '/m/committee/home', counselor: '/m/counselor/home' }
-    const ROLE_HOME = { student: '/student/welcome', class_committee: '/committee/dashboard', counselor: '/counselor/dashboard', college_admin: '/college/dashboard', school_admin: '/school/dashboard' }
+    const ROLE_HOME = { student: '/student/welcome', class_committee: '/committee/dashboard', counselor: '/counselor/dashboard', college_admin: '/college/dashboard', school_admin: '/school/dashboard', super_admin: '/platform/dashboard' }
     if (isMobile && ROLE_HOME_MOBILE[role]) { router.push(ROLE_HOME_MOBILE[role]); return }
     router.push(ROLE_HOME[role] || '/student/welcome')
   } catch (e) {
@@ -156,7 +161,7 @@ async function handleChangePassword() {
         </div>
       </div>
 
-      <div class="year-badge">2026 · v0.1.2</div>
+      <div class="year-badge">2026 · v1.7.0</div>
     </div>
 
     <!-- 右侧登录区 -->
@@ -167,13 +172,16 @@ async function handleChangePassword() {
           <div class="login-divider"></div>
         </div>
 
+        <form @submit.prevent="handleLogin">
         <div class="field-group">
           <label class="field-label">学号</label>
           <input
             v-model="loginForm.student_id"
             class="field-input"
+            autocomplete="username"
+            inputmode="numeric"
+            aria-label="学号"
             placeholder="请输入学号"
-            @keyup.enter="handleLogin"
           />
         </div>
 
@@ -183,34 +191,36 @@ async function handleChangePassword() {
             v-model="loginForm.password"
             class="field-input"
             type="password"
+            autocomplete="current-password"
+            aria-label="密码"
             placeholder="请输入密码"
-            @keyup.enter="handleLogin"
           />
         </div>
 
         <button
+          type="submit"
           class="login-btn"
           :class="{ loading }"
           :disabled="loading"
-          @click="handleLogin"
         >
           <span v-if="!loading">登 录</span>
           <span v-else class="btn-loading">···</span>
         </button>
+        </form>
 
       </div>
       <BeianFooter class="login-beian" />
     </div>
 
     <!-- 首次登录改密弹窗 -->
-    <div v-if="pwdDialog" class="modal-mask">
-      <div class="modal-box">
-        <div class="modal-title">首次登录 · 请修改密码</div>
+    <div v-if="pwdDialog" class="modal-mask" role="presentation">
+      <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="pwd-dialog-title">
+        <div id="pwd-dialog-title" class="modal-title">首次登录 · 请修改密码</div>
         <p class="modal-desc">为保障账号安全，请设置一个包含大小写字母及特殊符号的密码（≥8位）</p>
 
         <div class="field-group">
           <label class="field-label">新密码</label>
-          <input v-model="pwdForm.new_password" class="field-input" type="password" placeholder="至少8位，含大小写和特殊符号" />
+          <input ref="newPasswordInput" v-model="pwdForm.new_password" class="field-input" type="password" autocomplete="new-password" aria-label="新密码" placeholder="至少8位，含大小写和特殊符号" />
         </div>
         <div class="field-group">
           <label class="field-label">确认密码</label>
@@ -218,6 +228,8 @@ async function handleChangePassword() {
             v-model="pwdForm.confirm_password"
             class="field-input"
             type="password"
+            autocomplete="new-password"
+            aria-label="确认密码"
             placeholder="请手动输入（不可粘贴）"
             @paste.prevent="blockPaste"
           />
@@ -242,6 +254,7 @@ async function handleChangePassword() {
   min-height: 100vh;
   background: var(--bg);
   font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  padding-bottom: env(safe-area-inset-bottom);
 }
 .login-beian {
   position: absolute;
@@ -315,7 +328,7 @@ async function handleChangePassword() {
 
 .brand-sub {
   font-size: 12px;
-  color: rgba(250,250,248,0.35);
+  color: rgba(250,250,248,0.68);
   letter-spacing: 3px;
   margin-bottom: 48px;
 }
@@ -330,7 +343,7 @@ async function handleChangePassword() {
   align-items: center;
   gap: 12px;
   font-size: 13px;
-  color: rgba(250,250,248,0.5);
+  color: rgba(250,250,248,0.78);
   letter-spacing: 0.5px;
   animation: fadeUp 0.6s ease both;
 }
@@ -350,18 +363,20 @@ async function handleChangePassword() {
   z-index: 1;
   font-family: 'Noto Serif SC', serif;
   font-size: 11px;
-  color: rgba(250,250,248,0.22);
+  color: rgba(250,250,248,0.5);
   letter-spacing: 3px;
 }
 
 /* ── 右侧 ── */
 .login-right {
   flex: 1;
+  min-width: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 60px 48px 40px;
+  padding: max(60px, env(safe-area-inset-top)) 48px max(40px, env(safe-area-inset-bottom));
   background: var(--bg);
   position: relative;
   animation: fadeIn 0.5s ease 0.15s both;
@@ -463,10 +478,11 @@ async function handleChangePassword() {
   backdrop-filter: blur(6px);
 }
 .modal-box {
-  background: var(--bg);
-  width: 440px;
-  padding: 52px;
-  border-left: 3px solid #C8392B;
+      background: var(--bg);
+      width: 440px;
+      max-width: calc(100vw - 32px);
+      padding: 52px;
+  border-top: 2px solid #C8392B;
   animation: fadeUp 0.25s ease;
 }
 .modal-title {
@@ -483,8 +499,10 @@ async function handleChangePassword() {
   margin-bottom: 36px;
 }
 
-@media (max-width: 768px) {
-  .login-left { display: none; }
-  .login-right { padding: 40px 28px; }
-}
+    @media (max-width: 768px) {
+    .login-left { display: none; }
+    .login-right { padding: 40px 28px; min-width: 0; width: auto; flex: 1 1 0; overflow-x: hidden; }
+    .login-box { max-width: 100%; min-width: 0; }
+      .modal-box { padding: 28px; max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px); overflow-y: auto; }
+    }
 </style>

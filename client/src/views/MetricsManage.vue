@@ -1,16 +1,12 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import axios from 'axios'
+import { createApiClient } from '../services/apiClient'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
+import { readStoredUser } from '../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const ax = axios.create({ baseURL: API })
-ax.interceptors.request.use(cfg => {
-  const t = localStorage.getItem('token')
-  if (t) cfg.headers.Authorization = `Bearer ${t}`
-  return cfg
-})
+const API = import.meta.env.VITE_API_URL || '/api'
+const ax = createApiClient(API)
 
 const tree = ref([])
 const loading = ref(false)
@@ -22,7 +18,11 @@ const saving = ref(false)
 const expandedKeys = ref(new Set())
 
 // ---- AI 导入 ----
-const userRole = ref(JSON.parse(localStorage.getItem('user') || '{}').role || '')
+const userRole = ref(readStoredUser().role || '')
+
+// 评分标准由院级维护，校级为只读。前端这里只是隐藏入口，真正的权限在服务端
+// routes/metrics.js 的 requireMetricsWrite —— 隐藏按钮不等于授权。
+const canWrite = computed(() => userRole.value === 'college_admin')
 const importDialogVisible = ref(false)
 const importStep = ref('upload') // 'upload' | 'parsing' | 'preview'
 const importFile = ref(null)
@@ -45,6 +45,17 @@ const groupedCategories = computed(() => {
   }
 })
 
+// AI 指标识别已封存（后端 POST /metrics-import/parse 同步关闭）。
+// 入口保留但不可用：点击要给出原因，而不是静默无响应——静默会让用户以为页面坏了。
+function notifyAiShelved() {
+  ElMessage({
+    message: 'AI 智能导入暂时封存，敬请期待',
+    type: 'info',
+    duration: 2600,
+  })
+}
+
+// 封存期间不再从 UI 触达；恢复时把入口按钮改回 @click="openImportDialog" 即可。
 function openImportDialog() {
   importStep.value = 'upload'
   importFile.value = null
@@ -76,7 +87,7 @@ async function startParse() {
 async function confirmImport() {
   importConfirming.value = true
   try {
-    const user = JSON.parse(localStorage.getItem('user') || '{}')
+    const user = readStoredUser()
     const res = await ax.post('/metrics-import/confirm', {
       college_id: user.college_id || null,
       categories: importParsed.value.categories,
@@ -194,16 +205,28 @@ function flatParentOptions(nodes, depth = 0) {
     <div class="page-head">
       <div class="page-title">指标管理</div>
       <div class="head-actions">
-        <button class="btn-primary" @click="openAdd()">+ 新增顶级指标</button>
+        <button v-if="canWrite" class="btn-primary" @click="openAdd()">+ 新增顶级指标</button>
         <button
-          v-if="userRole === 'college_admin' || userRole === 'school_admin'"
-          class="btn-ai-import"
-          @click="openImportDialog"
+          v-if="canWrite"
+          type="button"
+          class="btn-ai-import is-shelved"
+          aria-disabled="true"
+          title="AI 智能导入暂时封存，恢复后会在此处开放"
+          @click="notifyAiShelved"
         >
-          <span class="ai-icon"></span>
+          <span class="ai-icon" aria-hidden="true"></span>
           AI 智能导入
+          <span class="soon-badge">
+            <span class="soon-badge__dot" aria-hidden="true"></span>敬请期待
+          </span>
         </button>
       </div>
+    </div>
+
+    <!-- 评分标准的维护归院级。校级保留只读视图用于查看全校通用标准；
+         先把原因说清楚，而不是让管理员点了一圈才发现按钮都不见了。 -->
+    <div v-if="!canWrite" class="readonly-note">
+      <span>校级为只读视图：评分标准由各学院维护，此处可查看全校通用标准。</span>
     </div>
 
     <div class="tree-wrap" v-if="!loading">
@@ -216,7 +239,7 @@ function flatParentOptions(nodes, depth = 0) {
             <span class="node-name">{{ l1.name }}</span>
             <span v-if="l1.score != null" class="node-score">{{ l1.score }}分</span>
           </div>
-          <div class="row-ops">
+          <div v-if="canWrite" class="row-ops">
             <button class="op-btn" @click="openAdd(l1.id)">+ 子项</button>
             <button class="op-btn" @click="openEdit(l1)">编辑</button>
             <button class="op-btn danger" @click="deleteMetric(l1)">删除</button>
@@ -233,7 +256,7 @@ function flatParentOptions(nodes, depth = 0) {
                 <span v-if="l2.score != null" class="node-score">{{ l2.score }}分</span>
                 <span class="node-type">{{ l2.score_type }}</span>
               </div>
-              <div class="row-ops">
+              <div v-if="canWrite" class="row-ops">
                 <button class="op-btn" @click="openAdd(l2.id)">+ 子项</button>
                 <button class="op-btn" @click="openEdit(l2)">编辑</button>
                 <button class="op-btn danger" @click="deleteMetric(l2)">删除</button>
@@ -249,7 +272,7 @@ function flatParentOptions(nodes, depth = 0) {
                   <span v-if="l3.score != null" class="node-score">{{ l3.score }}分</span>
                   <span class="node-type">{{ l3.score_type }}</span>
                 </div>
-                <div class="row-ops">
+                <div v-if="canWrite" class="row-ops">
                   <button class="op-btn" @click="openEdit(l3)">编辑</button>
                   <button class="op-btn danger" @click="deleteMetric(l3)">删除</button>
                 </div>
@@ -286,7 +309,7 @@ function flatParentOptions(nodes, depth = 0) {
             <select v-model="form.score_type" class="form-select">
               <option value="fixed">fixed（固定分）</option>
               <option value="tiered">tiered（分档）</option>
-              <option value="cumulative">cumulative（累加）</option>
+              <option value="formula">formula（公式，如课程平均分）</option>
             </select>
           </div>
           <div class="form-row">
@@ -426,6 +449,35 @@ function flatParentOptions(nodes, depth = 0) {
 </template>
 
 <style scoped>
+/* 全局 style.css 的 .page-head 引用了 pageFadeUp，但该 keyframes 只定义在各组件的
+   scoped 块里；scoped 会被 Vue 重命名，无法供全局规则取用，所以那几处入场动效
+   一直是死代码。这里就近声明一次，让本页页头真正动起来。 */
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.page-head {
+  animation: pageFadeUp 0.38s var(--motion-ease-out) both;
+}
+
+/* 只读说明条：与「敬请期待」的虚线区分开——这里是「你能看但不能改」，
+   不是「还没做」，所以用实线边框。 */
+.readonly-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 32px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--text-3);
+  border-radius: 8px;
+  background: var(--bg-sub);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+  animation: pageFadeUp 0.42s var(--motion-ease-out) 0.08s both;
+}
+
 /* 加宽弹窗（预览步骤需要更多空间） */
 .modal-lg {
   width: 920px;

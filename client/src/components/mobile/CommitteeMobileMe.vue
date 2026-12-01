@@ -1,10 +1,11 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import axios from 'axios'
+import { readStoredUser } from '../../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const user = readStoredUser()
 
 // ── tabs ─────────────────────────────────────────────────
 const activeTab = ref('apps')
@@ -167,6 +168,14 @@ function switchTab(key) {
 }
 
 function fmtDate(s) { return s ? s.slice(0, 10) : '' }
+/** 审核时间精确到分钟：同一天多名班委审同一条，只显示日期分不清先后。 */
+function fmtDateTime(s) {
+  if (!s) return ''
+  const d = new Date(String(s).replace(' ', 'T'))
+  if (Number.isNaN(d.getTime())) return String(s).slice(0, 16)
+  const pad = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 onMounted(() => { loadApps() })
 </script>
@@ -208,7 +217,9 @@ onMounted(() => { loadApps() })
             <span>申报 {{ app.score_claimed }} 分
               <span v-if="app.score_approved != null"> → 通过 {{ app.score_approved }} 分</span>
             </span>
-            <span class="cmm-date">{{ fmtDate(app.created_at) }}</span>
+            <!-- 班委自己也走审批流程，同样要知道是谁审的（可能是别的班委） -->
+            <span v-if="app.reviewer_name" class="cmm-reviewer">审核人 {{ app.reviewer_name }}</span>
+            <span class="cmm-date">{{ fmtDate(app.reviewed_at || app.created_at) }}</span>
           </div>
         </div>
       </div>
@@ -225,7 +236,7 @@ onMounted(() => { loadApps() })
             <div class="cmm-progress-stage">{{ stageLabel[item.stage] || item.stage }}</div>
           </div>
           <div class="cmm-progress-track">
-            <div class="cmm-progress-fill" :style="{ width: stagePercent(item.stage) + '%' }"></div>
+            <div class="cmm-progress-fill" :style="{ '--progress': stagePercent(item.stage) + '%' }"></div>
           </div>
           <div class="cmm-progress-pct">{{ stagePercent(item.stage) }}%</div>
         </div>
@@ -279,6 +290,14 @@ onMounted(() => { loadApps() })
           <div v-if="appDetail.review_remark" class="cmm-remark-block">
             <div class="cmm-remark-label">审核意见</div>
             <div class="cmm-remark-text">{{ appDetail.review_remark }}</div>
+          </div>
+          <!-- 审核人：班委本人也走审批流程，谁审的、什么时候审的同样要能查到 -->
+          <div v-if="appDetail.reviewer_name || appDetail.reviewed_at" class="cmm-remark-block">
+            <div class="cmm-remark-label">审核人</div>
+            <div class="cmm-remark-text">
+              {{ appDetail.reviewer_name || '—' }}
+              <span v-if="appDetail.reviewed_at" class="cmm-reviewer-time">{{ fmtDateTime(appDetail.reviewed_at) }}</span>
+            </div>
           </div>
           <div class="cmm-sheet-actions">
             <button
@@ -378,8 +397,11 @@ onMounted(() => { loadApps() })
 .cmm-row-main { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px; }
 .cmm-metric { font-size:14px; font-weight:600; color:var(--text); flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .cmm-status-chip { font-size:11px; padding:2px 8px; border-radius:20px; flex-shrink:0; font-weight:600; }
-.cmm-row-sub { display:flex; justify-content:space-between; font-size:12px; color:var(--text-faint); }
-.cmm-date { font-size:11px; }
+.cmm-row-sub { display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:12px; color:var(--text-faint); }
+.cmm-date { font-size:11px; flex:none; }
+/* 审核人占满中间剩余宽度，姓名过长时省略而不是把日期挤下去 */
+.cmm-reviewer { flex:1; min-width:0; text-align:right; font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cmm-reviewer-time { margin-left:8px; font-size:12px; color:var(--text-faint); }
 
 /* 进度 */
 .cmm-progress-row { padding:14px 20px; border-bottom:1px solid var(--border); }
@@ -387,7 +409,7 @@ onMounted(() => { loadApps() })
 .cmm-progress-class { font-size:14px; font-weight:600; color:var(--text); }
 .cmm-progress-stage { font-size:11px; color:var(--text-faint); }
 .cmm-progress-track { height:4px; background:var(--border); border-radius:2px; overflow:hidden; margin-bottom:4px; }
-.cmm-progress-fill { height:100%; background:#C8392B; border-radius:2px; transition:width 0.6s cubic-bezier(0.22,1,0.36,1); }
+.cmm-progress-fill { width:100%; height:100%; background:#C8392B; border-radius:2px; transform:scaleX(var(--progress, 0%)); transform-origin:left center; transition:transform 0.6s cubic-bezier(0.22,1,0.36,1); will-change:transform; }
 .cmm-progress-pct { font-size:11px; color:var(--text-faint); text-align:right; }
 
 /* 提交辅导员 */
@@ -402,7 +424,7 @@ onMounted(() => { loadApps() })
 .cmm-wf-row { display:flex; align-items:center; gap:12px; }
 .cmm-wf-label { font-size:12px; color:var(--text-faint); }
 .cmm-wf-val { font-size:14px; font-weight:600; color:var(--text); }
-.cmm-wf-return { display:flex; align-items:flex-start; gap:10px; padding:10px 12px; background:rgba(200,57,43,0.08); border-left:3px solid #C8392B; border-radius:0 8px 8px 0; }
+.cmm-wf-return { display:flex; align-items:flex-start; gap:10px; padding:10px 12px; background:rgba(200,57,43,0.08); border:1px solid rgba(200,57,43,0.35); border-radius:8px; }
 .cmm-return-dot { width:16px; height:16px; border-radius:50%; background:#C8392B; color:#fff; font-size:10px; font-weight:700; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
 .cmm-return-title { font-size:12px; font-weight:600; color:#C8392B; }
 .cmm-return-text  { font-size:12px; color:#C8392B; line-height:1.5; margin-top:2px; }

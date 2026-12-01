@@ -3,9 +3,10 @@ import { ref, computed, onMounted, inject } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { formatAnnouncementTargetRole, getAnnouncementTargetOptions, shouldLockAnnouncementClass } from '../utils/announcementScope'
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+import { readStoredUser } from '../utils/safeUser'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const user = readStoredUser()
 const router = useRouter()
 const auditInitTab = inject('auditInitTab', ref('pending'))
 
@@ -206,7 +207,7 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
                   <div class="ah-scard-left">
                     <span class="ah-scard-tag" style="background:#FEF3C7;color:#92400E">待审核</span>
                     <div class="ah-scard-num" style="color:#D97706">{{ adminStats.pending }}</div>
-                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.pending/adminStats.total*100,100)+'%':'0%',background:'#D97706'}"></div></div>
+                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{'--progress': adminStats.total ? Math.min(adminStats.pending/adminStats.total*100,100)+'%':'0%',background:'#D97706'}"></div></div>
                   </div>
                   <span class="ah-scard-pct" style="color:#D97706">{{ adminStats.total ? Math.round(adminStats.pending/adminStats.total*100) : 0 }}%</span>
                 </div>
@@ -219,7 +220,7 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
                   <div class="ah-scard-left">
                     <span class="ah-scard-tag" style="background:#FEE2E2;color:#991B1B">申诉中</span>
                     <div class="ah-scard-num" style="color:#C8392B">{{ adminStats.appealing }}</div>
-                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.appealing/adminStats.total*100,100)+'%':'0%',background:'#C8392B'}"></div></div>
+                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{'--progress': adminStats.total ? Math.min(adminStats.appealing/adminStats.total*100,100)+'%':'0%',background:'#C8392B'}"></div></div>
                   </div>
                   <span class="ah-scard-pct" style="color:#C8392B">{{ adminStats.total ? Math.round(adminStats.appealing/adminStats.total*100) : 0 }}%</span>
                 </div>
@@ -232,7 +233,7 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
                   <div class="ah-scard-left">
                     <span class="ah-scard-tag" style="background:#D1FAE5;color:#065F46">已审批</span>
                     <div class="ah-scard-num" style="color:#2E7D52">{{ adminStats.reviewed }}</div>
-                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{width: adminStats.total ? Math.min(adminStats.reviewed/adminStats.total*100,100)+'%':'0%',background:'#2E7D52'}"></div></div>
+                    <div class="ah-scard-bar"><div class="ah-scard-fill" :style="{'--progress': adminStats.total ? Math.min(adminStats.reviewed/adminStats.total*100,100)+'%':'0%',background:'#2E7D52'}"></div></div>
                   </div>
                   <span class="ah-scard-pct" style="color:#2E7D52">{{ adminStats.total ? Math.round(adminStats.reviewed/adminStats.total*100) : 0 }}%</span>
                 </div>
@@ -441,7 +442,7 @@ onMounted(() => { fetchData(); fetchAnnouncements(); fetchClassList() })
 .ah-scard-pct { font-size: 20px; font-weight: 800; letter-spacing: -0.5px; flex-shrink: 0; align-self: center; }
 .ah-scard-num { font-size: 42px; font-weight: 800; line-height: 1; letter-spacing: -2px; }
 .ah-scard-bar { height: 3px; background: var(--border, #E0DED8); border-radius: 2px; overflow: hidden; margin-top: 4px; }
-.ah-scard-fill { height: 100%; border-radius: 2px; transition: width 0.6s cubic-bezier(0.22,1,0.36,1); }
+.ah-scard-fill { width: 100%; height: 100%; border-radius: 2px; transform: scaleX(var(--progress, 0%)); transform-origin: left center; transition: transform 0.6s cubic-bezier(0.22,1,0.36,1); will-change: transform; }
 .ah-card-wrap { background: var(--bg, #FAFAF8); border: 1px solid var(--border, #E0DED8); border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); padding: 16px; flex: 1; display: flex; flex-direction: column; animation: pageFadeUp 0.42s cubic-bezier(0.22,1,0.36,1) 0.1s both; }
 .ah-cal-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-shrink: 0; }
 .ah-cal-btn { background: none; border: 1px solid var(--border); color: var(--text-muted); width: 22px; height: 22px; cursor: pointer; font-size: 14px; display: flex; align-items: center; justify-content: center; transition: border-color 0.15s; }

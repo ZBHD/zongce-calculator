@@ -53,7 +53,7 @@
               {{ template.metric_count }}条指标
             </span>
             <span class="stat">
-              <el-icon><TrendChart /></el-icon>
+              <el-icon><TrendCharts /></el-icon>
               {{ template.download_count }}次下载
             </span>
           </div>
@@ -77,6 +77,24 @@
         </div>
       </div>
     </div>
+
+    <!-- 模板预览 -->
+    <el-dialog v-model="showPreviewDialog" :title="previewTitle" width="760px" destroy-on-close>
+      <div v-if="previewData" class="preview-section preview-dialog-content">
+        <div class="preview-stats">
+          <span>分类数：{{ previewData.structure.categories.length }}</span>
+          <span>指标数：{{ previewData.structure.metrics.length }}</span>
+          <span>版本：{{ previewData.version }}</span>
+        </div>
+        <el-table :data="previewData.structure.metrics.slice((previewPage - 1) * previewMetricLimit, previewPage * previewMetricLimit)" size="small" max-height="420">
+          <el-table-column prop="name" label="指标名称" min-width="220" />
+          <el-table-column prop="category_name" label="所属分类" min-width="160" />
+          <el-table-column prop="score_type" label="类型" width="100" />
+          <el-table-column prop="score_value" label="分值" width="80" />
+        </el-table>
+        <el-pagination v-if="previewData.structure.metrics.length > previewMetricLimit" layout="prev, pager, next" :page-size="previewMetricLimit" :total="previewData.structure.metrics.length" @current-change="previewPage = $event" />
+      </div>
+    </el-dialog>
 
     <!-- 导入模板对话框 -->
     <el-dialog
@@ -115,7 +133,7 @@
               @dragover.prevent
               @drop.prevent="handleDrop"
             >
-              <el-icon class="upload-icon"><CloudUpload /></el-icon>
+              <el-icon class="upload-icon"><UploadFilled /></el-icon>
               <p>点击或拖拽文件到此处上传</p>
               <p class="hint">支持JSON格式，最大10MB</p>
             </div>
@@ -144,6 +162,7 @@
                 placeholder="请输入模板文件的URL地址"
                 clearable
               />
+              <div class="url-hint">仅支持 HTTPS；外部来源必须由管理员配置 URL 白名单。</div>
               <el-button
                 type="primary"
                 size="small"
@@ -190,7 +209,7 @@
           </div>
 
           <el-table
-            :data="parsedData.categories.slice(0, 5)"
+            :data="parsedData.categories.slice((categoryPage - 1) * categoryPageSize, categoryPage * categoryPageSize)"
             style="width: 100%"
             size="small"
           >
@@ -201,8 +220,8 @@
 
           <el-pagination
             v-if="parsedData.categories.length > 5"
-            :current-page="1"
-            :page-size="5"
+            :current-page="categoryPage"
+            :page-size="categoryPageSize"
             :total="parsedData.categories.length"
             layout="pager"
             @current-change="loadMoreCategories"
@@ -254,12 +273,13 @@ import {
   Download,
   Folder,
   Document,
-  TrendChart,
-  CloudUpload,
+  TrendCharts,
+  UploadFilled,
   CircleCheck
 } from '@element-plus/icons-vue'
 import templateService from '../services/templateService'
 import axios from 'axios'
+import { ElMessage } from 'element-plus'
 const API = import.meta.env.VITE_API_URL || '/api'
 
 const presetTemplates = ref([])
@@ -279,6 +299,13 @@ const pasteJson = ref('')
 
 // 解析数据
 const parsedData = ref(null)
+const categoryPage = ref(1)
+const categoryPageSize = 5
+const showPreviewDialog = ref(false)
+const previewData = ref(null)
+const previewTitle = ref('模板预览')
+const previewPage = ref(1)
+const previewMetricLimit = 10
 
 // 应用结果
 const showSuccessDialog = ref(false)
@@ -315,9 +342,17 @@ const downloadPresetTemplate = async (templateId) => {
 }
 
 // 预览模板
-const previewTemplate = (templateId) => {
-  // TODO: 实现模板预览功能
-  ElMessage.info('模板预览功能开发中...')
+const previewTemplate = async (templateId) => {
+  try {
+    const item = presetTemplates.value.find(template => Number(template.id) === Number(templateId))
+    if (!item?.template) throw new Error('模板不存在')
+    previewData.value = item.template
+    previewTitle.value = `${item.name} · 预览`
+    previewPage.value = 1
+    showPreviewDialog.value = true
+  } catch (error) {
+    ElMessage.error(error.message || '预览失败')
+  }
 }
 
 // 处理文件选择
@@ -356,10 +391,11 @@ const fetchTemplateFromUrl = async () => {
 
   loading.value.urlFetch = true
   try {
-    // TODO: 调用后端API从URL获取模板
-    ElMessage.info('从URL获取模板功能开发中...')
+    const result = await templateService.importTemplateFromUrl(importUrl.value.trim())
+    parsedData.value = result.data
+    ElMessage.success('模板获取并解析成功')
   } catch (error) {
-    ElMessage.error('获取模板失败')
+    ElMessage.error(error.message || '获取模板失败')
   } finally {
     loading.value.urlFetch = false
   }
@@ -376,6 +412,7 @@ const parsePastedJson = async () => {
   try {
     const result = await templateService.importTemplateFromString(pasteJson.value)
     parsedData.value = result.data
+    categoryPage.value = 1
     ElMessage.success('JSON解析成功')
   } catch (error) {
     ElMessage.error(error.message || 'JSON解析失败')
@@ -391,6 +428,7 @@ const parseFile = async () => {
   try {
     const result = await templateService.importTemplateFromFile(selectedFile.value)
     parsedData.value = result.data
+    categoryPage.value = 1
     ElMessage.success('文件解析成功')
   } catch (error) {
     ElMessage.error(error.message || '文件解析失败')
@@ -479,7 +517,7 @@ const extractMetricsAndCategories = (tree, metrics, categories) => {
 
 // 加载更多分类（用于分页）
 const loadMoreCategories = (page) => {
-  // TODO: 实现加载更多分类的功能
+  categoryPage.value = page
 }
 
 // 格式化文件大小
@@ -697,6 +735,8 @@ const fileInput = ref(null)
   border-radius: 8px;
   border: 1px solid #e8eaf6;
 }
+.url-hint { margin-top: 6px; font-size: 12px; color: var(--text-3, #7b7f87); line-height: 1.4; }
+.preview-dialog-content { padding: 0; background: transparent; border: 0; }
 
 .preview-section h5 {
   margin: 0 0 12px 0;

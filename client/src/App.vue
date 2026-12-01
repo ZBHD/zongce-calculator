@@ -1,3 +1,15 @@
+<script setup>
+import { onMounted, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
+
+const router = useRouter()
+const onAuthExpired = () => {
+  if (router.currentRoute.value.path !== '/login') router.push('/login')
+}
+onMounted(() => window.addEventListener('auth:expired', onAuthExpired))
+onBeforeUnmount(() => window.removeEventListener('auth:expired', onAuthExpired))
+</script>
+
 <template>
   <router-view v-slot="{ Component }">
     <Transition name="route" mode="out-in">
@@ -20,5 +32,12 @@
 .route-leave-to {
   opacity: 0;
   transform: translateY(-8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-enter-active,
+  .route-leave-active { transition: opacity 160ms ease !important; }
+  .route-enter-from,
+  .route-leave-to { transform: none !important; }
 }
 </style>

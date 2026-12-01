@@ -2,10 +2,11 @@
 import { computed, ref, onMounted } from 'vue'
 import axios from 'axios'
 import { formatAnnouncementTargetRole, getAnnouncementTargetOptions, shouldLockAnnouncementClass } from '../../utils/announcementScope'
+import { readStoredUser } from '../../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const currentUser = computed(() => JSON.parse(localStorage.getItem('user') || '{}'))
+const currentUser = computed(() => readStoredUser())
 const announcementTargetOptions = computed(() => getAnnouncementTargetOptions(currentUser.value.role))
 const lockAnnouncementClass = computed(() => shouldLockAnnouncementClass(currentUser.value.role))
 

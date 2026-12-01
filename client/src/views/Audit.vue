@@ -1,31 +1,24 @@
 <script setup>
 import { ref, onMounted, inject, watch, computed } from 'vue'
-import axios from 'axios'
+import { createApiClient } from '../services/apiClient'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { formatAnnouncementTargetRole, getAnnouncementTargetOptions, shouldLockAnnouncementClass } from '../utils/announcementScope'
+import ExportJobsPanel from '../components/ExportJobsPanel.vue'
+import { useExportJobs } from '../composables/useExportJobs'
+import {
+  tierOptionsOf,
+  tierIdOfRow,
+  tierLabelOfRow,
+  parseExtraData,
+  formatDateTime as formatTime,
+  collectAttachmentUrls as attachmentUrls,
+  useAttachmentPreviews,
+} from '../composables/useAuditReview'
+import { readStoredUser } from '../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const baseUrl = API.startsWith('http') ? API.replace('/api', '') : API.replace('/api', '')
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const resolveUrl = (url) => {
-  if (!url) return ''
-  if (url.startsWith('http')) {
-    try {
-      const u = new URL(url)
-      const base = new URL(baseUrl)
-      if (u.origin !== base.origin) return ''
-    } catch { return '' }
-    return url
-  }
-  // 只允许 /uploads/ 开头的相对路径
-  if (!url.startsWith('/uploads/')) return ''
-  return `${baseUrl}${url}`
-}
-const axiosAuth = axios.create({ baseURL: API })
-axiosAuth.interceptors.request.use(cfg => {
-  cfg.headers.Authorization = `Bearer ${token()}`
-  return cfg
-})
+const axiosAuth = createApiClient(API)
 
 const auditInitTab = inject('auditInitTab', ref('pending'))
 const activeTab = ref(auditInitTab.value)
@@ -38,12 +31,46 @@ const detailVisible = ref(false)
 const current = ref(null)
 const imageVisible = ref(false)
 const currentImage = ref('')
+const {
+  attachmentSrc,
+  clearAttachmentPreviewUrls,
+  loadAttachment,
+  preloadAttachments,
+} = useAttachmentPreviews(current, () => {
+  imageVisible.value = false
+  currentImage.value = ''
+})
 const reviewRemark = ref('')
 const reviewing = ref(false)
 const approvedScore = ref(0)
 
+// ── 审核时改正档位 ──────────────────────────────────────────────────────
+// 学生按某个档位申报，审核人可按实际材料判为另一档（例如上报「省级第2名」、实际
+// 达到「国家级第3名」；下调同理）。分值由服务端按该指标 score_config 重新反算，
+// 并按指标/板块上限裁剪；改动会写进 extra_data 与审计的前后状态。
+// 注：申诉处理走的是另一条接口，暂不支持改档位（已单独记录）。
+const revisedTier = ref('')
+
+function onTierChange() {
+  const opt = tierOptionsOf(current.value).find(o => o.key === revisedTier.value)
+  if (opt) approvedScore.value = Number(opt.score)
+}
+function resetTierAndScore() {
+  revisedTier.value = tierIdOfRow(current.value)
+  approvedScore.value = current.value?.score_claimed ?? 0
+}
+function isTierChanged() {
+  return current.value?.score_type === 'tiered'
+    && revisedTier.value !== '' && revisedTier.value !== tierIdOfRow(current.value)
+}
+
 const exporting = ref(false)
 const exported = ref(false)
+// 佐证材料 ZIP 一个班上百兆，同步下载必然撞前端 axios 的 20 秒全局超时，
+// 改成后台打包 + 面板下载。
+const exportJobs = useExportJobs(API, token)
+const jobsPanel = ref(null)
+const lastCreatedId = ref('')
 
 // 批量操作
 const selectedIds = ref(new Set())
@@ -68,7 +95,7 @@ async function loadActiveSemester() {
 async function initData() {
   await Promise.all([loadActiveSemester(), loadClasses(), loadColleges()])
 }
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const user = readStoredUser()
 const isCommittee = user.role === 'class_committee'
 const rankingClass = ref(isCommittee ? (user.class_name || '') : '')
 const classList = ref([])
@@ -103,25 +130,21 @@ async function exportMaterials() {
   if (!activeSemesterId.value) { ElMessage.warning('未找到活跃学期'); return }
   exporting.value = true
   try {
-    const res = await axiosAuth.get(`/export/materials/${activeSemesterId.value}`, { responseType: 'blob' })
-    const url = URL.createObjectURL(res.data)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${rankingClass.value ? rankingClass.value : '全部班级'}${activeSemesterName.value}佐证材料.zip`
-    a.click()
-    URL.revokeObjectURL(url)
+    const job = await exportJobs.create({
+      kind: 'materials',
+      semester_id: activeSemesterId.value,
+      class_name: rankingClass.value || undefined,
+    })
+    if (!job) throw new Error(exportJobs.error.value || '提交导出任务失败')
+    lastCreatedId.value = job.id
+    jobsPanel.value?.refresh()
     exported.value = true
-    ElMessage.success('下载成功，解压后按「学号-姓名/项目名称」目录查看')
+    ElMessage.success('已加入导出队列，完成后在下方「导出任务」中下载')
   } catch (e) {
     ElMessage.error('导出失败：' + (e.response?.data?.message || e.message))
   } finally {
     exporting.value = false
   }
-}
-
-function parseExtraData(val) {
-  if (!val) return null
-  try { return typeof val === 'string' ? JSON.parse(val) : val } catch { return null }
 }
 
 onMounted(() => { fetchAll(); loadClasses(); loadActiveSemester() })
@@ -130,15 +153,28 @@ async function fetchAll() {
   loading.value = true
   selectedIds.value = new Set()
   try {
-    const [p, a, r, ap] = await Promise.all([
+    const [p, a, r, ap, appealResponse] = await Promise.all([
       axiosAuth.get('/applications?status=pending'),
       axiosAuth.get('/applications?status=approved'),
       axiosAuth.get('/applications?status=rejected'),
       axiosAuth.get('/applications?status=appealing'),
+      axiosAuth.get('/appeals?status=pending').catch(() => ({ data: { data: [] } })),
     ])
-    pendingList.value = p.data.data
-    appealingList.value = ap.data.data
-    reviewedList.value = [...a.data.data, ...r.data.data]
+    const appealByApplicationId = new Map()
+    for (const appeal of appealResponse?.data?.data || []) {
+      const key = String(appeal.application_id)
+      if (!appealByApplicationId.has(key)) appealByApplicationId.set(key, appeal)
+    }
+    pendingList.value = p.data.data || []
+    appealingList.value = (ap.data.data || []).map(application => {
+      const appeal = appealByApplicationId.get(String(application.id))
+      return {
+        ...application,
+        appeal_id: appeal?.id || null,
+        appeal_attachment_urls: appeal?.attachment_urls || null,
+      }
+    })
+    reviewedList.value = [...(a.data.data || []), ...(r.data.data || [])]
       .sort((a, b) => new Date(b.reviewed_at) - new Date(a.reviewed_at))
   } catch {
     ElMessage.error('加载申请列表失败')
@@ -148,40 +184,46 @@ async function fetchAll() {
 }
 
 function openDetail(row) {
+  clearAttachmentPreviewUrls()
   current.value = row
   reviewRemark.value = row.review_remark || ''
   approvedScore.value = row.score_claimed ?? 0
+  revisedTier.value = tierIdOfRow(row)
   detailVisible.value = true
+  preloadAttachments(row)
 }
 
-function openImage(url) {
-  currentImage.value = resolveUrl(url)
+async function openImage(url) {
+  const source = await loadAttachment(url)
+  if (!source) {
+    ElMessage.error('附件加载失败')
+    return
+  }
+  currentImage.value = source
   imageVisible.value = true
 }
 
-function parseUrls(val) {
-  if (!val) return []
-  // 如果已经是数组，直接返回
-  if (Array.isArray(val)) return val.length > 0 ? val : []
-  try {
-    const parsed = JSON.parse(val)
-    if (!Array.isArray(parsed) || parsed.length === 0) return []
-    return parsed
-  } catch { return [] }
-}
-
-function formatTime(val) {
-  if (!val) return '—'
-  return new Date(val).toLocaleString('zh-CN', { hour12: false })
+function closeDetail() {
+  detailVisible.value = false
+  current.value = null
+  clearAttachmentPreviewUrls()
 }
 
 async function doReview(status) {
   const app = current.value
+  if (!app) return
+  const isAppeal = app.status === 'appealing'
+  if (isAppeal && !app.appeal_id) {
+    ElMessage.error('未找到待处理的申诉记录')
+    return
+  }
   const scoreApproved = status === 'approved' ? approvedScore.value : undefined
   try {
     await ElMessageBox.confirm(
       status === 'approved'
-        ? `确认通过「${app.metric_name}」申请，批准 ${scoreApproved} 分？`
+        ? (isTierChanged()
+            ? `确认通过「${app.metric_name}」申请，并将档位由「${tierLabelOfRow(app)}」改为「${tierOptionsOf(app).find(o => o.key === revisedTier.value)?.label || revisedTier.value}」，批准 ${scoreApproved} 分？`
+            : `确认通过「${app.metric_name}」申请，批准 ${scoreApproved} 分？`)
         : `确认驳回「${app.metric_name}」申请？`,
       status === 'approved' ? '通过审核' : '驳回申请',
       { confirmButtonText: '确认', cancelButtonText: '取消', type: status === 'approved' ? 'success' : 'warning' }
@@ -190,19 +232,31 @@ async function doReview(status) {
 
   reviewing.value = true
   try {
-    const user = JSON.parse(localStorage.getItem('user') || '{}')
-    const { data: reviewRes } = await axiosAuth.put(`/applications/${app.id}/review`, {
-      status,
-      score_approved: scoreApproved,
-      review_remark: reviewRemark.value,
-      reviewer_id: user.id,
-    })
+    const reviewRes = isAppeal
+      ? (await axiosAuth.put(`/appeals/${app.appeal_id}/handle`, {
+        status,
+        score_approved: scoreApproved,
+        handler_remark: reviewRemark.value,
+      })).data
+      : (await axiosAuth.put(`/applications/${app.id}/review`, {
+        status,
+        score_approved: scoreApproved,
+        review_remark: reviewRemark.value,
+        // 改档位：只传档位标识与名次。分值与档位名都由服务端按指标配置生成——
+        // 前端传的 label 会被忽略（伪造 label 可以把高档次伪装成低档次）。
+        ...(status === 'approved' && isTierChanged()
+          ? (() => {
+              const opt = tierOptionsOf(app).find(o => o.key === revisedTier.value)
+              return opt ? { tiered_key: opt.configKey, ...(opt.rank ? { tiered_rank: opt.rank } : {}) } : {}
+            })()
+          : {}),
+      })).data
     if (reviewRes.warnings && reviewRes.warnings.length) {
       ElMessage.warning({ message: reviewRes.warnings.join('\n'), duration: 6000, showClose: true })
     } else {
       ElMessage.success(status === 'approved' ? '已通过' : '已驳回')
     }
-    detailVisible.value = false
+    closeDetail()
     await fetchAll()
   } catch (e) {
     ElMessage.error('操作失败：' + (e.response?.data?.message || e.message))
@@ -232,7 +286,7 @@ async function doBatchReview(status) {
   }
   batchReviewing.value = true
   try {
-    const user = JSON.parse(localStorage.getItem('user') || '{}')
+    const user = readStoredUser()
     const { data } = await axiosAuth.post('/applications/batch-review', {
       ids,
       action: status,
@@ -360,12 +414,20 @@ async function postAnnouncement() {
         </button>
         <button class="hact-btn hact-export" :class="{ done: exported }" @click="exportMaterials" :disabled="exporting">
           <svg v-if="!exporting && !exported" class="hact-dl-icon" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 2v8M5 7l3 3 3-3M2 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          {{ exporting ? '打包中…' : exported ? '✓ 已下载' : '导出佐证材料' }}
+          {{ exporting ? '提交中…' : exported ? '✓ 已入队' : '导出佐证材料' }}
         </button>
         <button class="hact-btn hact-refresh" @click="fetchAll" :disabled="loading">
           {{ loading ? '刷新中…' : '刷新' }}
         </button>
       </div>
+      <!-- 导出任务：ZIP 是分钟级打包，完成后在这里下载 -->
+      <ExportJobsPanel
+        ref="jobsPanel"
+        class="au-jobs"
+        :api-base="API"
+        :token="token"
+        :last-created-id="lastCreatedId"
+      />
     </div>
     <div class="divider"></div>
 
@@ -514,11 +576,11 @@ async function postAnnouncement() {
     </div>
 
     <!-- 详情侧栏 -->
-    <div v-if="detailVisible" class="detail-mask" @click.self="detailVisible = false">
+    <div v-if="detailVisible" class="detail-mask" @click.self="closeDetail">
       <div class="detail-panel">
         <div class="detail-head">
           <span class="detail-title">申请详情</span>
-          <button class="close-btn" @click="detailVisible = false">×</button>
+          <button class="close-btn" @click="closeDetail">×</button>
         </div>
         <div class="detail-divider"></div>
 
@@ -552,7 +614,7 @@ async function postAnnouncement() {
               <span class="info-label">课程均分</span>
               <span class="info-val">{{ parseExtraData(current.extra_data).course_avg }} 分</span>
             </div>
-            <div class="info-item" v-if="current.status !== 'pending'">
+            <div class="info-item" v-if="current.status === 'approved' || current.status === 'rejected'">
               <span class="info-label">批准分值</span>
               <span class="info-val score-val" :style="current.status==='approved'?'color:#2E7D52':'color:#C8392B'">
                 {{ current.status === 'approved' ? current.score_approved + ' 分' : '已驳回' }}
@@ -579,23 +641,40 @@ async function postAnnouncement() {
           <!-- 附件 -->
           <div class="attach-section">
             <div class="attach-label">证明材料</div>
-            <div v-if="!parseUrls(current.attachment_urls).length" class="attach-empty">
+            <div v-if="!attachmentUrls(current).length" class="attach-empty">
               学生未上传证明材料
             </div>
             <div v-else class="attach-list">
               <div
-                v-for="(url, i) in parseUrls(current.attachment_urls)"
+                v-for="(url, i) in attachmentUrls(current)"
                 :key="i"
                 class="attach-item"
                 @click="openImage(url)"
               >
-                <img :src="resolveUrl(url)" class="attach-thumb" />
+                <img v-if="attachmentSrc(url)" :src="attachmentSrc(url)" class="attach-thumb" alt="证明材料缩略图" />
+                <div v-else class="attach-thumb attach-loading">加载中…</div>
                 <span class="attach-idx">附件 {{ i + 1 }}</span>
               </div>
             </div>
           </div>
 
-          <!-- 审批分数 & tiered 等级修改 -->
+          <!-- 审批分数 & 审核意见 -->
+          <template v-if="current.status === 'pending' || current.status === 'appealing'">
+          <!-- 认定档位：学生按某档位申报，可在此按实际材料改正（分值随之重算） -->
+          <div class="remark-section" v-if="current.score_type === 'tiered'">
+            <div class="remark-label">认定档位</div>
+            <div class="tier-edit-row">
+              <select v-model="revisedTier" class="tier-select" @change="onTierChange" aria-label="认定档位">
+                <option v-for="opt in tierOptionsOf(current)" :key="opt.key" :value="opt.key">
+                  {{ opt.label }}（+{{ opt.score }} 分）
+                </option>
+              </select>
+              <span class="tier-origin">学生申报：{{ tierLabelOfRow(current) }}</span>
+            </div>
+            <div v-if="isTierChanged()" class="tier-changed">
+              已改正档位，「批准分值」已按新档位自动更新；该改动会记入审计留痕。
+            </div>
+          </div>
           <div class="remark-section">
             <div class="remark-label">批准分值</div>
             <div class="score-input-row">
@@ -607,7 +686,7 @@ async function postAnnouncement() {
                 step="0.5"
               />
               <span class="score-unit">分</span>
-              <button class="score-reset" @click="approvedScore = current.score_claimed">重置</button>
+              <button class="score-reset" @click="resetTierAndScore">重置</button>
             </div>
           </div>
           <!-- 审核意见 -->
@@ -624,6 +703,7 @@ async function postAnnouncement() {
               {{ reviewing ? '…' : '驳回' }}
             </button>
           </div>
+          </template>
         </template>
       </div>
     </div>
@@ -748,6 +828,7 @@ async function postAnnouncement() {
 .attach-thumb { width: 80px; height: 80px; object-fit: cover;
   border: 1px solid var(--border); transition: border-color 0.15s;
 }
+.attach-loading { display: flex; align-items: center; justify-content: center; color: var(--text-faint); font-size: 11px; }
 .attach-thumb:hover { border-color: var(--text); }
 .attach-idx { font-size: 11px; color: var(--text-faint); }
 
@@ -772,6 +853,15 @@ async function postAnnouncement() {
 }
 .score-input:focus { border-color: var(--text); }
 .score-unit { font-size: 13px; color: var(--text-muted); }
+/* 认定档位（审核改档位） */
+.tier-edit-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tier-select {
+  flex: 1; min-width: 180px; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--bg-card); color: var(--text); font-size: 13px;
+}
+.tier-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tier-origin { font-size: 12px; color: var(--text-muted); }
+.tier-changed { margin-top: 6px; font-size: 12px; color: var(--accent); font-weight: 600; }
 .score-reset {
   background: none; border: 1px solid var(--border); padding: 4px 10px;
   font-size: 11px; color: var(--text-muted); cursor: pointer; letter-spacing: 0.5px;
@@ -835,6 +925,9 @@ async function postAnnouncement() {
 .batch-btn.approve:hover:not(:disabled) { opacity: 0.85; }
 .batch-btn.reject { background: var(--accent); color: #fff; }
 .batch-btn.reject:hover:not(:disabled) { opacity: 0.85; }
+
+/* 导出任务面板 */
+.au-jobs { margin-top: 18px; }
 
 /* 导出排名 */
 .class-select { padding: 5px 10px; border: 1px solid var(--border); font-size: 12px; color: var(--text); background: var(--bg); outline: none; width: 130px; font-family: inherit; cursor: pointer; }

@@ -2,7 +2,12 @@
   <div class="import-history-page">
     <!-- 页面头部 -->
     <div class="page-head">
-      <div class="page-title">AI导入历史</div>
+      <div class="page-title">
+        AI导入历史
+        <span class="soon-badge">
+          <span class="soon-badge__dot" aria-hidden="true"></span>敬请期待
+        </span>
+      </div>
       <div class="head-actions">
         <el-button
           type="primary"
@@ -12,6 +17,11 @@
           刷新统计
         </el-button>
       </div>
+    </div>
+
+    <!-- AI 指标识别已封存：本页暂无数据来源。先说清楚，而不是让管理员对着 0 条记录猜。 -->
+    <div class="soon-strip">
+      <span>AI 指标识别已暂时封存，导入历史将在功能恢复后重新累积；当前没有记录属正常状态。</span>
     </div>
 
     <!-- 统计卡片 -->
@@ -29,7 +39,7 @@
 
         <div class="stat-card success">
           <div class="stat-icon">
-            <el-icon><TrendChart /></el-icon>
+            <el-icon><TrendCharts /></el-icon>
           </div>
           <div class="stat-content">
             <div class="stat-number">{{ statistics.overview.successful_metrics }}</div>
@@ -52,8 +62,8 @@
             <el-icon><Calendar /></el-icon>
           </div>
           <div class="stat-content">
-            <div class="stat-number">{{ formatDate(statistics.daily_stats[0]?.date, 'MM-DD') }}</div>
-            <div class="stat-label">今日导入</div>
+            <div class="stat-number">{{ todayImportCount }}</div>
+            <div class="stat-label">今日导入指标</div>
           </div>
         </div>
       </div>
@@ -167,10 +177,10 @@
               <el-button
                 size="small"
                 type="success"
-                v-if="row.status === 'completed' && row.failed_metrics > 0"
+                v-if="canRollback(row)"
                 @click="rollbackPartial(row)"
               >
-                部分回滚
+                回滚本次导入
               </el-button>
             </template>
           </el-table-column>
@@ -239,10 +249,10 @@
           <el-button @click="detailDialogVisible = false">关闭</el-button>
           <el-button
             type="primary"
-            v-if="selectedHistory.status === 'completed' && selectedHistory.failed_metrics > 0"
+            v-if="canRollback(selectedHistory)"
             @click="rollbackPartial(selectedHistory)"
           >
-            部分回滚失败指标
+            回滚本次导入
           </el-button>
         </div>
       </div>
@@ -254,14 +264,16 @@
 import { ref, reactive, onMounted, computed } from 'vue'
 import {
   Document,
-  TrendChart,
+  TrendCharts,
   DataAnalysis,
   Calendar,
   Search,
   Refresh
 } from '@element-plus/icons-vue'
-import axios from 'axios'
+import { createApiClient } from '../services/apiClient'
+import { ElMessage } from 'element-plus'
 const API = import.meta.env.VITE_API_URL || '/api'
+const ax = createApiClient(API)
 
 // 响应式数据
 const loading = ref(false)
@@ -283,6 +295,19 @@ const filters = reactive({
 // 详情相关
 const detailDialogVisible = ref(false)
 const selectedHistory = ref(null)
+
+const todayImportCount = computed(() => {
+  const today = new Date().toISOString().slice(0, 10)
+  return (statistics.value?.daily_stats || [])
+    .filter(day => String(day.date).slice(0, 10) === today)
+    .reduce((sum, day) => sum + Number(day.metrics_added || 0), 0)
+})
+
+const canRollback = (history) => {
+  const ids = history?.metadata?.created_metric_ids
+  return ['completed', 'partial'].includes(history?.status)
+    && Array.isArray(ids) && ids.length > 0 && !history?.metadata?.rolled_back_at
+}
 
 // 最近7天数据计算属性
 const last7Days = computed(() => {
@@ -316,7 +341,7 @@ const last7Days = computed(() => {
 const loadStatistics = async () => {
   statisticsLoading.value = true
   try {
-    const response = await axios.get(`${API}/import-histories/statistics`)
+    const response = await ax.get('/import-histories/statistics')
     statistics.value = response.data.data
   } catch (error) {
     console.error('加载统计数据失败:', error)
@@ -340,7 +365,7 @@ const loadImportHistories = async (page = 1) => {
       )
     }
 
-    const response = await axios.get(`${API}/import-histories`, { params })
+    const response = await ax.get('/import-histories', { params })
     importHistories.value = response.data.data
   } catch (error) {
     console.error('加载导入历史失败:', error)
@@ -380,7 +405,7 @@ const handleSizeChange = (newSize) => {
 // 查看详情
 const viewDetails = async (history) => {
   try {
-    const response = await axios.get(`/api/import-histories/${history.id}`)
+    const response = await ax.get(`/import-histories/${history.id}`)
     selectedHistory.value = response.data.data
     detailDialogVisible.value = true
   } catch (error) {
@@ -391,8 +416,18 @@ const viewDetails = async (history) => {
 
 // 部分回滚
 const rollbackPartial = async (history) => {
-  // TODO: 实现部分回滚功能
-  ElMessage.info('部分回滚功能开发中...')
+  if (!canRollback(history)) return
+  if (!window.confirm(`确认回滚本次导入的 ${history.metadata.created_metric_ids.length} 条指标吗？`)) return
+  try {
+    const response = await ax.post(`/import-histories/${history.id}/rollback`)
+    ElMessage.success(response.data.message || '回滚成功')
+    await Promise.all([loadStatistics(), loadImportHistories(currentPage.value)])
+    if (selectedHistory.value?.id === history.id) {
+      selectedHistory.value = (await ax.get(`/import-histories/${history.id}`)).data.data
+    }
+  } catch (error) {
+    ElMessage.error(error.response?.data?.message || '回滚失败')
+  }
 }
 
 // 格式化日期
@@ -457,15 +492,26 @@ onMounted(async () => {
   min-height: 100vh;
 }
 
+/* 全局 style.css 的 .page-head 引用了 pageFadeUp，但 keyframes 只存在于各组件的
+   scoped 块内，scoped 会被 Vue 重命名而无法供全局规则使用。就近声明一次。 */
+@keyframes pageFadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
 /* 页面头部 */
 .page-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 28px;
+  animation: pageFadeUp 0.38s var(--motion-ease-out) both;
 }
 
 .page-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-family: 'Noto Serif SC', serif;
   font-size: 22px;
   font-weight: 700;

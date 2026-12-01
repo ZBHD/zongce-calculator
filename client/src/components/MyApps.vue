@@ -1,10 +1,13 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import { tierOptionKeyOfExtra, TIER_LABELS } from '../utils/tierOptions'
+import { fetchProtectedAsset, parseAttachmentUrls, revokeProtectedAsset } from '../utils/protectedAsset'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { readStoredUser } from '../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const API = import.meta.env.VITE_API_URL || '/api'
+const user = readStoredUser()
 const token = () => localStorage.getItem('token')
 
 const myApps = ref([])
@@ -12,6 +15,15 @@ const loading = ref(false)
 const revoking = ref(null)
 const semId = ref(null)
 const pdfDownloading = ref(false)
+
+/** 审核时间精确到分钟：同一天多名班委审同一条，只显示日期分不清先后。 */
+function fmtDateTime(s) {
+  if (!s) return ''
+  const d = new Date(String(s).replace(' ', 'T'))
+  if (Number.isNaN(d.getTime())) return String(s).slice(0, 16)
+  const pad = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 // 时间线
 const timelineVisible = ref(false)
@@ -83,6 +95,56 @@ async function loadApps() {
   } finally {
     loading.value = false
   }
+}
+
+// ── 认定档位与证明材料 ──────────────────────────────────────────────
+// 学生此前看不到自己申报/最终认定的档位，也无法回看上传的证明材料。
+function tierLabelOf(app) {
+  const e = app?.extra_data || {}
+  if (e.tiered_label) return e.tiered_label
+  const key = tierOptionKeyOfExtra(e)
+  if (!key) return ''
+  const [configKey, rank] = String(key).split('#')
+  const level = TIER_LABELS[configKey] ?? configKey
+  return rank ? `${level}·第${rank}名` : level
+}
+
+const attachmentPreview = ref({})
+let previewGeneration = 0
+function attachmentSrc(url) { return attachmentPreview.value[url] || '' }
+function attachmentsOf(app) { return parseAttachmentUrls(app?.attachment_urls) }
+
+async function loadAttachment(url) {
+  if (!url || attachmentPreview.value[url]) return attachmentPreview.value[url] || ''
+  const generation = previewGeneration
+  try {
+    // 走预览图（长边 1600 的 JPEG），原图常有 6MB，直接取要等十几秒
+    const objectUrl = await fetchProtectedAsset(url)
+    if (generation !== previewGeneration) { revokeProtectedAsset(objectUrl); return '' }
+    attachmentPreview.value = { ...attachmentPreview.value, [url]: objectUrl }
+    return objectUrl
+  } catch { return '' }
+}
+function clearAttachmentPreview() {
+  previewGeneration += 1
+  Object.values(attachmentPreview.value).forEach(revokeProtectedAsset)
+  attachmentPreview.value = {}
+}
+const imageVisible = ref(false)
+const currentImage = ref('')
+async function openImage(url) {
+  const src = await loadAttachment(url)
+  if (!src) { ElMessage.error('附件加载失败'); return }
+  currentImage.value = src
+  imageVisible.value = true
+}
+const attachVisible = ref(false)
+const attachApp = ref(null)
+function openAttachments(app) {
+  clearAttachmentPreview()
+  attachApp.value = app
+  attachVisible.value = true
+  attachmentsOf(app).forEach(u => { void loadAttachment(u) })
 }
 
 async function revokeApp(app) {
@@ -185,6 +247,7 @@ onMounted(loadApps)
               :class="app.status"
             >{{ statusMap[app.status]?.label }}</span>
             <button class="timeline-btn" @click="openTimeline(app)">时间线</button>
+            <button v-if="attachmentsOf(app).length" class="timeline-btn" @click="openAttachments(app)">查看材料（{{ attachmentsOf(app).length }}）</button>
             <button
               v-if="app.status === 'pending'"
               class="revoke-btn"
@@ -201,11 +264,39 @@ onMounted(loadApps)
         <div class="app-meta">
           <span>申报 <b>{{ app.score_claimed }}</b> 分</span>
           <span v-if="app.status === 'approved'"> · 批准 <b>{{ app.score_approved }}</b> 分</span>
+          <!-- 审核人之前只在时间线弹窗里能看到，列表上完全没有 —— 学生拿到结果的第一眼
+               就该知道「是谁审的、什么时候审的」。接口一直在返回 reviewer_name/reviewed_at，
+               只是没渲染。撤回/申诉的入口仍然在右侧按钮区，不受影响。 -->
+          <span v-if="app.reviewer_name || app.reviewed_at" class="app-reviewer">
+             · 审核人 <b>{{ app.reviewer_name || '—' }}</b>
+            <span v-if="app.reviewed_at"> · {{ fmtDateTime(app.reviewed_at) }}</span>
+          </span>
           <span v-if="app.review_remark" class="remark"> · {{ app.review_remark }}</span>
           <span class="time">{{ new Date(app.created_at).toLocaleDateString('zh-CN') }}</span>
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- 证明材料弹窗 -->
+  <div v-if="attachVisible" class="tl-mask" @click.self="attachVisible = false">
+    <div class="tl-modal">
+      <div class="tl-head">
+        <span class="tl-title">{{ attachApp?.metric_name }} · 证明材料</span>
+        <button class="tl-close" @click="attachVisible = false">×</button>
+      </div>
+      <div class="att-grid">
+        <div v-for="url in attachmentsOf(attachApp)" :key="url" class="att-cell">
+          <img v-if="attachmentSrc(url)" :src="attachmentSrc(url)" class="att-img" alt="证明材料" @click="openImage(url)" />
+          <div v-else class="att-img att-loading" @click="openImage(url)">加载中…</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 图片大图 -->
+  <div v-if="imageVisible" class="tl-mask img-mask" @click="imageVisible = false">
+    <img :src="currentImage" class="img-full" alt="证明材料大图" />
   </div>
 
   <!-- 时间线弹窗 -->
@@ -349,6 +440,7 @@ onMounted(loadApps)
 .app-meta b { color: var(--text); }
 .remark { color: var(--accent); }
 .time { margin-left: auto; color: var(--text-faint); }
+.app-reviewer { color: var(--text-muted); }
 .revoke-btn {
   background: none;
   border: 1px solid rgba(200,57,43,0.4);
@@ -417,6 +509,18 @@ onMounted(loadApps)
 .appeal-submit-btn:hover:not(:disabled) { background: #d97706; }
 .appeal-submit-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
+/* 档位标签 */
+.tier-tag {
+  display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 9px;
+  background: rgba(200,57,43,0.1); color: var(--accent); font-size: 11px; font-weight: 600;
+}
+/* 证明材料 */
+.att-grid { display: flex; flex-wrap: wrap; gap: 10px; padding: 16px 20px; }
+.att-cell { width: 96px; height: 96px; border-radius: 8px; overflow: hidden; }
+.att-img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: zoom-in; }
+.att-loading { display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.04); color: var(--text-faint); font-size: 12px; }
+.img-mask { background: rgba(0,0,0,0.88); display: flex; align-items: center; justify-content: center; }
+.img-full { max-width: 92vw; max-height: 92vh; object-fit: contain; }
 /* 时间线按钮 */
 .timeline-btn {
   background: none;

@@ -2,6 +2,8 @@ const pool = require('../config/db');
 const PDFDocument = require('pdfkit');
 const path = require('path');
 const fs = require('fs');
+const { studentRoleIn } = require('../constants/roles');
+const { fetchClassCappedRankings } = require('../services/exportPackageService');
 
 const FONT_PATH = path.resolve(__dirname, '../assets/fonts/simhei.ttf');
 const FONT_EXISTS = fs.existsSync(FONT_PATH);
@@ -15,18 +17,36 @@ const CATEGORY_CAPS = {
 exports.generateReport = async (req, res) => {
   const { userId, semesterId } = req.params;
 
-  // 只能查看自己的报告（管理员可查任何人）
-  if (req.user.role === 'student' && parseInt(userId) !== req.user.id) {
-    return res.status(403).json({ message: '权限不足' });
-  }
-
   try {
-    // 1. 查询学生信息
+    // 1. 查询学生信息（业务上「学生」包含班委）
     const [[user]] = await pool.query(
-      'SELECT id, name, student_id, class_name FROM users WHERE id = ? AND role = \'student\'',
+      `SELECT u.id, u.name, u.student_id, u.class_name, u.college_id FROM users u WHERE u.id = ? AND ${studentRoleIn('u')}`,
       [userId]
     );
     if (!user) return res.status(404).json({ message: '学生不存在' });
+
+    // Every manager is constrained to its current tenant and assignment.
+    if (String(req.user.id) !== String(userId)) {
+      if (req.user.role === 'class_committee') {
+        if (req.user.class_name !== user.class_name
+          || (req.user.college_id != null && req.user.college_id !== user.college_id)) {
+          return res.status(403).json({ message: '只能查看本班学生的报告' });
+        }
+      } else if (req.user.role === 'counselor') {
+        const [[mapping]] = await pool.query(
+          `SELECT id FROM counselor_classes
+           WHERE counselor_id=? AND class_name=? AND (college_id=? OR college_id IS NULL)`,
+          [req.user.id, user.class_name, user.college_id]
+        );
+        if (!mapping) return res.status(403).json({ message: '只能查看管辖班级学生的报告' });
+      } else if (req.user.role === 'college_admin') {
+        if (req.user.college_id == null || req.user.college_id !== user.college_id) {
+          return res.status(403).json({ message: '只能查看本学院学生的报告' });
+        }
+      } else if (req.user.role !== 'school_admin') {
+        return res.status(403).json({ message: '权限不足' });
+      }
+    }
 
     // 2. 查询学期信息
     const [[semester]] = await pool.query(
@@ -37,7 +57,7 @@ exports.generateReport = async (req, res) => {
 
     // 3. 查询该学生已通过申请（含一级分类信息）
     const [applications] = await pool.query(
-      `SELECT a.id, a.score_approved, m.name AS metric_name,
+      `SELECT a.id, COALESCE(a.score_approved, a.score_claimed) AS score_approved, m.name AS metric_name,
               mc2.name AS category_name, mc1.name AS cat1_name
        FROM applications a
        JOIN metrics m ON m.id = a.metric_id
@@ -59,27 +79,13 @@ exports.generateReport = async (req, res) => {
     for (const [cat, cap] of Object.entries(CATEGORY_CAPS)) {
       scores[cat] = Math.min(categoryTotals[cat] || 0, cap);
     }
-    const totalScore = Object.values(scores).reduce((s, v) => s + v, 0);
+    const totalScore = Math.round(Object.values(scores).reduce((s, v) => s + v, 0) * 100) / 100;
 
-    // 5. 查询班级排名（按同班级学生总分排序）
-    const [classRows] = await pool.query(
-      `SELECT u.id AS user_id, COALESCE(SUM(a.score_approved), 0) AS raw_total
-       FROM users u
-       LEFT JOIN applications a ON a.user_id = u.id AND a.semester_id = ? AND a.status = 'approved'
-       WHERE u.class_name = ? AND u.role = 'student'
-       GROUP BY u.id`,
-      [semesterId, user.class_name]
-    );
-
-    const classMap = {};
-    for (const row of classRows) {
-      classMap[row.user_id] = Math.min(parseFloat(row.raw_total), 100);
-    }
-    if (!classMap[userId]) classMap[userId] = totalScore;
-
-    const sortedClassTotals = Object.values(classMap).sort((a, b) => b - a);
-    const classTotal = sortedClassTotals.length;
-    const myRank = sortedClassTotals.findIndex(s => s <= totalScore + 0.001 && s >= totalScore - 0.001) + 1;
+    // 5. 查询班级排名（按同班级学生/班委分类封顶后总分排序）
+    const classRows = await fetchClassCappedRankings(semesterId, user.class_name, user.college_id);
+    const studentRow = classRows.find(r => String(r.user_id) === String(userId));
+    const classTotal = classRows.length;
+    const myRank = studentRow ? studentRow._rank : '-';
 
     // 6. 生成 PDF
     const doc = new PDFDocument({ size: 'A4', margin: 50 });

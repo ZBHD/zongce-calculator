@@ -2,9 +2,12 @@ const express = require('express');
 const router = express.Router();
 const pool = require('../config/db');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const multer = require('multer');
-const XLSX = require('xlsx');
-const upload = multer({ storage: multer.memoryStorage() });
+const ExcelJS = require('exceljs');
+// 扩展名与 MIME 都可以伪造，真正的内容校验在 xlsxUpload 里（ZIP 魔数、
+// 中央目录必须含 xl/workbook.xml、解压规模上限）。
+const { upload, validateXlsxUpload } = require('../middleware/xlsxUpload');
+const { recordAudit } = require('../services/auditLogger');
+const { classConflictsWithOtherCollege } = require('../services/userScopeService');
 
 router.use(requireAuth);
 
@@ -26,6 +29,7 @@ router.get('/', async (req, res) => {
       // 安全修复：学生和班委只能查看自己班级的辅导员信息
       if (req.user.class_name) {
         conditions.push('cc.class_name = ?'); values.push(req.user.class_name);
+        if (req.user.college_id != null) { conditions.push('(cc.college_id = ? OR cc.college_id IS NULL)'); values.push(req.user.college_id); }
       } else {
         return res.json({ success: true, data: [] });
       }
@@ -48,8 +52,10 @@ router.get('/', async (req, res) => {
   }
 });
 
-// POST /api/counselor-classes - 新增单条关联（school_admin / college_admin）
-router.post('/', requireRole('school_admin', 'college_admin'), async (req, res) => {
+// 辅导员与班级是学院内部事务，写权限归院级；校级负责宏观/全校层面，不再介入。
+// 读接口（GET / 上方）仍然对校级开放：全校视图需要能看到各院辅导员分布。
+// POST /api/counselor-classes - 新增单条关联（college_admin）
+router.post('/', requireRole('college_admin'), async (req, res) => {
   try {
     const { counselor_id, class_name } = req.body;
     if (!counselor_id || !class_name) {
@@ -69,10 +75,20 @@ router.post('/', requireRole('school_admin', 'college_admin'), async (req, res) 
       }
     }
     const college_id = user.college_id;
+    const normalizedClass = String(class_name).trim();
+    if (!normalizedClass || normalizedClass.length > 50) {
+      return res.status(400).json({ success: false, message: '班级名称格式无效' });
+    }
+    if (await classConflictsWithOtherCollege(normalizedClass, college_id)) {
+      return res.status(403).json({ success: false, message: '该班级属于其他学院，不能关联' });
+    }
     await pool.query(
       'INSERT INTO counselor_classes (counselor_id, class_name, college_id) VALUES (?, ?, ?)',
-      [counselor_id, class_name, college_id]
+      [counselor_id, normalizedClass, college_id]
     );
+    await recordAudit('counselor_class.created', req, {
+      counselor_id, class_name: normalizedClass, college_id,
+    }, { targetType: 'counselor_class' });
     res.status(201).json({ success: true });
   } catch (e) {
     if (e.code === 'ER_DUP_ENTRY') return res.status(400).json({ success: false, message: '该辅导员已关联此班级' });
@@ -81,7 +97,7 @@ router.post('/', requireRole('school_admin', 'college_admin'), async (req, res) 
 });
 
 // DELETE /api/counselor-classes/:id - 删除单条关联（school_admin / college_admin）
-router.delete('/:id', requireRole('school_admin', 'college_admin'), async (req, res) => {
+router.delete('/:id', requireRole('college_admin'), async (req, res) => {
   try {
     const [[row]] = await pool.query(
       'SELECT cc.college_id FROM counselor_classes cc WHERE cc.id=?', [req.params.id]
@@ -95,6 +111,9 @@ router.delete('/:id', requireRole('school_admin', 'college_admin'), async (req, 
       }
     }
     await pool.query('DELETE FROM counselor_classes WHERE id=?', [req.params.id]);
+    await recordAudit('counselor_class.deleted', req, {
+      college_id: row.college_id,
+    }, { targetType: 'counselor_class', targetId: req.params.id });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -103,7 +122,7 @@ router.delete('/:id', requireRole('school_admin', 'college_admin'), async (req, 
 
 // PUT /api/counselor-classes/set-classes - 批量设置某辅导员的所辖班级（先清空再插入）
 // body: { counselor_id, class_names: [] }
-router.put('/set-classes', requireRole('school_admin', 'college_admin'), async (req, res) => {
+router.put('/set-classes', requireRole('college_admin'), async (req, res) => {
   try {
     const { counselor_id, class_names } = req.body;
     if (!counselor_id) return res.status(400).json({ success: false, message: '缺少 counselor_id' });
@@ -118,13 +137,36 @@ router.put('/set-classes', requireRole('school_admin', 'college_admin'), async (
         return res.status(403).json({ success: false, message: '只能管理本学院的辅导员' });
       }
     }
-    await pool.query('DELETE FROM counselor_classes WHERE counselor_id=?', [counselor_id]);
-    for (const class_name of class_names) {
-      if (!class_name) continue;
-      await pool.query(
-        'INSERT INTO counselor_classes (counselor_id, class_name, college_id) VALUES (?, ?, ?)',
-        [counselor_id, class_name, user.college_id]
-      );
+    const uniqueClasses = [...new Set(
+      class_names.map(c => String(c || '').trim()).filter(Boolean)
+    )];
+    for (const class_name of uniqueClasses) {
+      if (class_name.length > 50) {
+        return res.status(400).json({ success: false, message: `班级名称过长: ${class_name.slice(0, 20)}` });
+      }
+      if (await classConflictsWithOtherCollege(class_name, user.college_id)) {
+        return res.status(403).json({ success: false, message: `班级「${class_name}」属于其他学院，不能关联` });
+      }
+    }
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.query('DELETE FROM counselor_classes WHERE counselor_id=?', [counselor_id]);
+      for (const class_name of uniqueClasses) {
+        await conn.query(
+          'INSERT INTO counselor_classes (counselor_id, class_name, college_id) VALUES (?, ?, ?)',
+          [counselor_id, class_name, user.college_id]
+        );
+      }
+      await recordAudit('counselor_class.set_classes', req, {
+        counselor_id, class_names: uniqueClasses, college_id: user.college_id,
+      }, { db: conn, targetType: 'user', targetId: counselor_id });
+      await conn.commit();
+    } catch (txErr) {
+      await conn.rollback().catch(() => {});
+      throw txErr;
+    } finally {
+      conn.release();
     }
     res.json({ success: true });
   } catch (e) {
@@ -134,12 +176,22 @@ router.put('/set-classes', requireRole('school_admin', 'college_admin'), async (
 
 // POST /api/counselor-classes/batch-import - Excel 批量导入
 // 表头：counselor_username | class_name
-router.post('/batch-import', requireRole('school_admin', 'college_admin'), upload.single('file'), async (req, res) => {
+router.post('/batch-import', requireRole('college_admin'), upload.single('file'), validateXlsxUpload, async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: '请上传 Excel 文件' });
-    const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
-    const sheet = workbook.Sheets[workbook.SheetNames[0]];
-    const rows = XLSX.utils.sheet_to_json(sheet);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(req.file.buffer);
+    const sheet = workbook.worksheets[0];
+    if (!sheet) return res.status(400).json({ success: false, message: 'Excel 文件缺少工作表' });
+    const headers = [];
+    sheet.getRow(1).eachCell((cell, column) => { headers[column] = String(cell.value || '').trim(); });
+    const rows = [];
+    sheet.eachRow((row, rowNumber) => {
+      if (rowNumber === 1) return;
+      const item = {};
+      row.eachCell((cell, column) => { item[headers[column]] = cell.value; });
+      rows.push(item);
+    });
     let created = 0, skipped = 0;
     const errors = [];
     for (const row of rows) {
@@ -165,6 +217,10 @@ router.post('/batch-import', requireRole('school_admin', 'college_admin'), uploa
           continue;
         }
       }
+      if (await classConflictsWithOtherCollege(class_name, user.college_id)) {
+        errors.push({ row: counselor_username, reason: `班级「${class_name}」属于其他学院` });
+        continue;
+      }
       try {
         await pool.query(
           'INSERT INTO counselor_classes (counselor_id, class_name, college_id) VALUES (?, ?, ?)',
@@ -176,6 +232,9 @@ router.post('/batch-import', requireRole('school_admin', 'college_admin'), uploa
         else { errors.push({ row: counselor_username, reason: e.message }); }
       }
     }
+    await recordAudit('counselor_class.batch_imported', req, {
+      created, skipped, error_count: errors.length,
+    }, { targetType: 'counselor_class_batch' });
     res.json({ success: true, created, skipped, errors });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });

@@ -1,10 +1,15 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+// computed 漏 import 会让整个「记录」页在 setup 阶段抛 ReferenceError，
+// 底部导航还渲染得出来，但页面内容永远是一片空白 —— 打包不会报错，只能靠实机发现。
+import { ref, computed, onMounted } from 'vue'
+import { fetchProtectedAsset, parseAttachmentUrls, revokeProtectedAsset } from '../../utils/protectedAsset'
+import { tierOptionKeyOfExtra, TIER_LABELS } from '../../utils/tierOptions'
 import axios from 'axios'
+import { readStoredUser } from '../../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const user = readStoredUser()
 
 const apps = ref([])
 const loading = ref(false)
@@ -46,7 +51,10 @@ async function load() {
 }
 
 async function openDetail(app) {
+  clearAttachmentPreview()
   detail.value = app
+  // 预加载证明材料（走预览图，秒开）
+  setTimeout(() => { parseAttachmentUrls(app.attachment_urls).forEach(u => { void loadAttachment(u) }) }, 0)
   logs.value = []
   logsLoading.value = true
   try {
@@ -68,24 +76,96 @@ async function confirmRevoke() {
     })
     detail.value = null
     await load()
-  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
+    ElMessage.success('已撤回申请')
+  } catch (e) {
+    // 此前失败完全静默：学生会以为撤回成功，实际上记录还在
+    ElMessage.error('撤回失败：' + (e.response?.data?.message || e.message))
+  }
   revoking.value = null
 }
 
+const APPEAL_TYPES = ['评分有误', '材料已补充', '规则理解差异', '其他']
+const appealType = ref('')
+
 async function submitAppeal() {
-  if (!appealReason.value.trim()) return
+  const reason = appealReason.value.trim()
+  // 服务端要求 10-500 字；不足 10 字会被 400 拒绝，此前移动端毫无反馈，
+  // 学生以为已提交成功。这里前置校验并给出明确提示。
+  if (reason.length < 10 || reason.length > 500) {
+    ElMessage.warning('申诉理由需为 10 至 500 字')
+    return
+  }
   const app = appealApp.value
-  appealApp.value = null
   appealing.value = true
   try {
     await axios.post(`${API}/appeals`, {
       application_id: app.id,
-      reason: appealReason.value.trim()
+      // 与桌面端一致：把申诉类型拼进理由，便于审核人快速判断
+      reason: appealType.value ? `【${appealType.value}】${reason}` : reason,
     }, { headers: { Authorization: `Bearer ${token()}` } })
+    appealApp.value = null
+    appealReason.value = ''
+    appealType.value = ''
     await load()
-  } catch (e) { if (e.response?.status === 401 || e.response?.status === 403) console.error("[Auth]", e.response.status, e.config?.url) }
+    ElMessage.success('申诉已提交')
+  } catch (e) {
+    ElMessage.error('申诉提交失败：' + (e.response?.data?.message || e.message))
+  }
   appealing.value = false
-  appealReason.value = ''
+}
+
+// ── 档位标签与证明材料 ──────────────────────────────────────────────
+/** 学生申报/最终认定的是哪一档，例如「国家级·第3名」。 */
+function tierLabelOf(app) {
+  const e = app?.extra_data || {}
+  if (e.tiered_label) return e.tiered_label
+  const key = tierOptionKeyOfExtra(e)
+  if (!key) return ''
+  const [configKey, rank] = String(key).split('#')
+  const level = TIER_LABELS[configKey] ?? configKey
+  return rank ? `${level}·第${rank}名` : level
+}
+
+const attachmentUrls = computed(() => parseAttachmentUrls(detail.value?.attachment_urls))
+const attachmentPreview = ref({})
+let previewGeneration = 0
+
+function attachmentSrc(url) { return attachmentPreview.value[url] || '' }
+
+async function loadAttachment(url) {
+  if (!url) return ''
+  if (attachmentPreview.value[url]) return attachmentPreview.value[url]
+  const generation = previewGeneration
+  try {
+    // 走预览图（长边 1600 的 JPEG）：原图常有 6MB，移动网络下要等十几秒
+    const objectUrl = await fetchProtectedAsset(url)
+    if (generation !== previewGeneration) { revokeProtectedAsset(objectUrl); return '' }
+    attachmentPreview.value = { ...attachmentPreview.value, [url]: objectUrl }
+    return objectUrl
+  } catch {
+    return ''
+  }
+}
+function clearAttachmentPreview() {
+  previewGeneration += 1
+  Object.values(attachmentPreview.value).forEach(revokeProtectedAsset)
+  attachmentPreview.value = {}
+}
+const imageVisible = ref(false)
+const currentImage = ref('')
+async function openImage(url) {
+  const src = await loadAttachment(url)
+  if (!src) { ElMessage.error('附件加载失败'); return }
+  currentImage.value = src
+  imageVisible.value = true
+}
+
+function fmtDateTime(s) {
+  if (!s) return ''
+  const d = new Date(s)
+  if (Number.isNaN(d.getTime())) return String(s).slice(0, 10)
+  const pad = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 function fmtDate(s) {
@@ -154,7 +234,10 @@ onMounted(load)
           <span class="map-score">申报 {{ app.score_claimed }} 分
             <span v-if="app.score_approved != null"> → 通过 {{ app.score_approved }} 分</span>
           </span>
-          <span class="map-date">{{ fmtDate(app.created_at) }}</span>
+          <!-- 审核人：学生拿到结果的第一眼就该知道是谁审的。接口一直返回 reviewer_name，
+               此前只有「记录」页列表不渲染，非要点进详情或翻时间线才看得到。 -->
+          <span v-if="app.reviewer_name" class="map-reviewer">审核人 {{ app.reviewer_name }}</span>
+          <span class="map-date">{{ fmtDate(app.reviewed_at || app.created_at) }}</span>
         </div>
       </div>
     </div>
@@ -165,6 +248,8 @@ onMounted(load)
         <div class="map-sheet">
           <div class="map-sheet-tag">申报详情</div>
           <div class="map-sheet-title">{{ detail.metric_name }}</div>
+          <!-- 认定档位：此前学生看不到自己报的是哪一档 -->
+          <div class="map-tier-tag" v-if="tierLabelOf(detail)">{{ tierLabelOf(detail) }}</div>
           <div class="map-sheet-scores">
             <div class="map-score-item">
               <div class="map-score-val">{{ detail.score_claimed }}</div>
@@ -183,6 +268,32 @@ onMounted(load)
             <div class="map-remark-text">{{ detail.review_remark }}</div>
           </div>
 
+          <!-- 审核人：一个班有多名班委，谁审的、什么时候审的必须能查到 -->
+          <div class="map-sheet-remark" v-if="detail.reviewer_name || detail.reviewed_at">
+            <div class="map-remark-label">审核人</div>
+            <div class="map-remark-text">
+              {{ detail.reviewer_name || '—' }}
+              <span v-if="detail.reviewed_at" class="map-reviewer-time">{{ fmtDateTime(detail.reviewed_at) }}</span>
+            </div>
+          </div>
+
+          <!-- 证明材料：学生回看自己上传的佐证 -->
+          <div class="map-att" v-if="attachmentUrls.length">
+            <div class="map-remark-label">证明材料（{{ attachmentUrls.length }}）</div>
+            <div class="map-att-list">
+              <div v-for="url in attachmentUrls" :key="url" class="map-att-item">
+                <img
+                  v-if="attachmentSrc(url)"
+                  :src="attachmentSrc(url)"
+                  class="map-att-img"
+                  alt="证明材料"
+                  @click="openImage(url)"
+                />
+                <div v-else class="map-att-img map-att-loading" @click="openImage(url)">加载中…</div>
+              </div>
+            </div>
+          </div>
+
           <!-- 时间线 -->
           <div class="map-tl" v-if="logs.length">
             <div class="map-tl-label">操作记录</div>
@@ -192,7 +303,9 @@ onMounted(load)
               <div class="map-tl-body">
                 <span class="map-tl-status">{{ { pending:'提交',approved:'通过',rejected:'驳回' }[lg.status] || lg.status }}</span>
                 <span class="map-tl-who" v-if="lg.operator_name"> · {{ lg.operator_name }}</span>
-                <span class="map-tl-time">{{ fmtDate(lg.created_at) }}</span>
+                <span class="map-tl-time">{{ fmtDateTime(lg.created_at) }}</span>
+                <!-- 每一步的审核意见：此前只渲染状态，学生看不到驳回理由 -->
+                <div class="map-tl-comment">{{ lg.comment || '该环节未提供理由' }}</div>
               </div>
             </div>
           </div>
@@ -217,6 +330,13 @@ onMounted(load)
       </div>
     </transition>
 
+    <!-- 图片查看器 -->
+    <transition name="sheet">
+      <div v-if="imageVisible" class="map-viewer" @click="imageVisible = false">
+        <img :src="currentImage" class="map-viewer-img" alt="证明材料大图" />
+      </div>
+    </transition>
+
     <!-- 撤回确认 -->
     <transition name="sheet">
       <div v-if="confirmApp" class="map-overlay" @click.self="confirmApp = null">
@@ -237,6 +357,15 @@ onMounted(load)
         <div class="map-sheet">
           <div class="map-sheet-tag">发起申诉</div>
           <div class="map-sheet-title">{{ appealApp.metric_name }}</div>
+          <!-- 申诉类型：与桌面端一致，便于审核人快速判断 -->
+          <div class="map-appeal-types">
+            <button
+              v-for="t in APPEAL_TYPES" :key="t"
+              class="map-appeal-type"
+              :class="{ active: appealType === t }"
+              @click="appealType = appealType === t ? '' : t"
+            >{{ t }}</button>
+          </div>
           <textarea
             class="map-appeal-input"
             v-model="appealReason"
@@ -324,6 +453,35 @@ onMounted(load)
   font-size: 14px;
 }
 .map-list { padding: 8px 20px 0; }
+/* 认定档位标签 */
+.map-tier-tag {
+  display: inline-block; margin-top: 6px; padding: 2px 10px; border-radius: 10px;
+  background: rgba(200,57,43,0.1); color: var(--m-accent);
+  font-size: 12px; font-weight: 600;
+}
+/* 时间线里的审核意见 */
+.map-tl-comment { font-size: 12px; color: var(--m-text-muted); margin-top: 2px; line-height: 1.4; }
+/* 证明材料 */
+.map-att { margin-top: 12px; }
+.map-att-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.map-att-item { width: 84px; height: 84px; border-radius: 8px; overflow: hidden; }
+.map-att-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.map-att-loading {
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,0.04); color: var(--m-text-faint); font-size: 11px;
+}
+.map-viewer {
+  position: fixed; inset: 0; z-index: 999; background: rgba(0,0,0,0.9);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.map-viewer-img { max-width: 100%; max-height: 100%; object-fit: contain; }
+/* 申诉类型 */
+.map-appeal-types { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.map-appeal-type {
+  padding: 6px 12px; border: 1px solid var(--border); border-radius: 14px;
+  background: transparent; color: var(--m-text); font-size: 12px; min-height: 32px;
+}
+.map-appeal-type.active { border-color: var(--m-accent); color: var(--m-accent); font-weight: 600; }
 .map-row {
   padding: 14px 0;
   border-bottom: 1px solid var(--border);
@@ -358,14 +516,28 @@ onMounted(load)
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
 }
 .map-score {
   font-size: 12px;
   color: var(--text-faint);
 }
+/* 审核人紧跟在分数后面、日期之前；日期仍顶到最右 */
+.map-reviewer {
+  font-size: 11px;
+  color: var(--text-faint);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.map-reviewer-time { margin-left: 8px; font-size: 12px; color: var(--text-faint); }
 .map-date {
   font-size: 11px;
   color: var(--text-faint);
+  flex: none;
 }
 
 /* Sheet */

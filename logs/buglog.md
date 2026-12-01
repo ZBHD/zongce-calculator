@@ -342,7 +342,7 @@
 **问题**：
 1. 管理员首页日历日期数字辨认困难，hover 时显示信息体验差
 2. 整站缺乏页面切换和元素入场动效，视觉体验生硬
-3. MySQL 因被外网攻击（IP: 64.89.163.93 触发正常关机 + relay log 文件名损坏）导致无法启动，数据库 zongce_db 被删除并留下勒索信息
+3. MySQL 因被外网攻击（IP: <ATTACKER_IP> 触发正常关机 + relay log 文件名损坏）导致无法启动，数据库 zongce_db 被删除并留下勒索信息
 **解决**：
 1. 日历格子 hover 时 scale(1.28) 放大并显示当日条数（含单位「条」），默认只显示日期和热力颜色，空格完全透明
 2. 所有页面/组件统一添加 `pageFadeUp` 入场动效（0.38~0.42s，cubic-bezier(0.22,1,0.36,1)，多元素 nth-child 错落延迟），App.vue 添加路由级过渡，Home.vue 子面板切换添加 `<Transition>`，新增 `documents/Animation_effect_htu.md` 动效规范文档
@@ -422,5 +422,79 @@ pm2 restart zongce-server --update-env
 1. 路由回退为扁平结构，每个路径直接 component: Home，通过 `route.meta.panel` 驱动 activeMenu，URL 效果不变（/admin/dashboard、/student/welcome 等分角色路径保留）
 2. `VITE_API_URL` 改为相对路径 `/project/zongce/api`，vite.config.js 添加 proxy 使本地开发也能正确代理到 localhost:3000
 3. `.page-slot` 改为 `display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%`，Transition 正常触发，动效恢复
+
+---
+
+## v1.7.0
+## 2026-09-14 18:44:05
+
+**文件**：`client/src/views/Home.vue`
+**问题**：每个管理端面板被渲染两遍。`Home.vue` 的 `.page-slot` 内存在两条互相独立的 `v-if` 链，`school-metrics` 与 `college-audit` 在两条链里各声明了一次。浏览器实测「指标管理」标题出现两个（纵向堆叠于 y=129 与 y=903），对应接口每次加载也被调用两遍。
+**解决**：删除后续链中重复的两个分支，并在该段加注释说明两条链并存、同一 activeMenu 不得重复声明。实测 `.page-head` 数量由 2 恢复为 1。
+
+---
+
+**文件**：`client/src/style.css`、`client/src/views/MetricsManage.vue`
+**问题**：`.btn-ai-import` 封存态的按钮文字用 `--text-3`，实测亮色主题对比度 2.6:1、暗色 2.8:1，均低于 4.5:1。该控件并非 inert（可聚焦、点击会解释原因），文字必须可读。
+**解决**：改用 `--text-2`，亮/暗对比度提升至 6.66:1 / 7.18:1；状态点由 `--text-faint` 提至 `--text-3`；补充共享动效令牌（`--motion-*`）、入场减速、待机低幅呼吸（悬停与聚焦时暂停）。
+
+---
+
+**文件**：`client/src/style.css`、`client/src/views/MetricsManage.vue`、`client/src/views/ImportHistory.vue`
+**问题**：全局 `style.css` 中 `.page-head` 等 4 处引用了 `pageFadeUp` 动画，但该 keyframes 只定义在 22 个组件的 `<style scoped>` 内。Vue 会对 scoped 块的 keyframes 重命名，不会外泄全局，因此这几处入场动效实际是死代码；`MetricsManage.vue` 与 `ImportHistory.vue` 自身未定义，页头完全没有入场动效。
+**解决**：在这两个页面的 scoped 块内就近声明 `@keyframes pageFadeUp` 并给 `.page-head` 加动画（与项目既有 22 处的写法一致）。**仍待处理**：全局 `.page-head` 那 4 处引用对其它 20 余个页面依然是死代码，属跨 20+ 文件的影响面，未擅自改动。
+
+---
+
+**文件**：`server/src/migrations/add-counselor-class-unique.js`
+**问题**：`counselor_classes` 缺少 `(counselor_id, class_name)` 唯一约束，导致 `POST /api/counselor-classes` 中 `catch (ER_DUP_ENTRY)` 的分支是死代码——重复插入永远成功，界面反复保存会插入多条相同映射；按条件清理时一行会命中多条，容易误删（本次运维中即因此误删了一条正常映射）。
+**解决**：新增幂等迁移，先合并历史重复行再加唯一索引 `uq_counselor_class`。实测重复插入现返回「该辅导员已关联此班级」，被误删的映射已恢复。
+
+---
+
+**文件**：`server/src/migrations/add-platform-control-plane.js`、`server/src/migrations/add-login-lockout.js`
+**问题**：`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 是 MariaDB 专有语法，MySQL 8.0.46 会直接语法报错，导致部署在该语句处中断（103 环境为 MariaDB，从未暴露此问题）。
+**解决**：改为先用 `information_schema` 探测列是否存在，再决定是否执行 `ALTER`，与 `add-attachment-metric-binding.js` 的既有写法一致；新迁移同样采用该写法。
+
+---
+
+**文件**：`deploy_123_zc.sh`
+**问题**：
+1. 脚本硬编码 `DB_NAME=zongce_db`，而目标机该库已存在（旧站 13 表），脚本会因「users 表已存在」跳过 `init.sql`，把新程序接到旧库并与旧站共用数据
+2. `server_name` 中硬编码了另一台机器的 IP `<LEGACY_SERVER_IP>`
+3. `TLS=${TLS:-false}` 为默认值，普通版本更新会走 else 分支把已上线 HTTPS 站点的 `COOKIE_SECURE`/`ENABLE_HSTS` 改回 false，而 vhost 因保留 443 段仍以 HTTPS 服务——降级不可见，会话 cookie 却失去 `Secure`
+4. 依赖自检只验证 `dotenv`/`express`，拦不住 `pdf-parse` 那类顶层 require 的真实故障
+5. 无条件执行 `npm install -g pm2`，会静默升级全局 CLI 而常驻 daemon 仍为旧版
+6. 健康检查为 `sleep 2` 后单次 curl，而应用实际需 4–6 秒就绪
+**解决**：库名改为独立 `zongce_zc` 并加拒绝 `zongce_db` 的护栏；移除硬编码 IP；TLS 状态改为从现有 vhost 的 443 段反推；依赖自检覆盖真实入口模块并在失败时换官方源重装；仅在 pm2 缺失时安装；健康检查改为轮询最多 40 秒并在失败时打印 PM2 日志；新增 SQL/PM2 相关命令改用本机实际的 `mysql`/`mysqldump`。
+
+---
+
+**文件**：`scripts/ops-pm2-logrotate.sh`
+**问题**：运维脚本把 `pm2 update`、`pm2 install pm2-logrotate`、`pm2 save` 串成一条无校验的流程。`pm2 update` 会杀掉 daemon 重建并异步恢复进程，`pm2 install` 还会再重启一次；恢复未完成时 `pm2 save` 把**空的进程表**写进 `dump.pm2`，导致两个站点同时下线（3000/3001 均无监听），且重启后不会自恢复。
+**解决**：从 `dump.pm2` 执行 `pm2 resurrect` 立即恢复（两站点均已恢复且逐路径验证通过）；脚本中新增 `wait_for_apps` 守卫，在 `pm2 update` 与 `pm2 install` 之后都必须等到两个应用回到 online 才继续，否则中止且**不执行** `pm2 save`。
+
+---
+
+**文件**：`server/src/services/*`、`server/src/middleware/*`、`server/src/controllers/*`（安全加固）
+**问题**：安全审计（17 条确认发现）暴露出若干越权与信息泄露问题，其中高危包括：登录无账号级锁定、未绑定学院的院管可绕过指标租户校验、申诉审批绕过累加上限、辅导员批量导入缺文件内容校验；中低危包括部署脚本安全开关未重断言、批量审核 207 绕过 5xx 脱敏、`is_one_time` 去重仅同学期生效、hostBoundary 大小写可绕过、登录 IP 取自可伪造的 XFF 等。
+**解决**：新增账号级登录锁定与迁移、指标写权限中间件、xlsx 上传内容校验（含 ZIP 中央目录规模上限）、共享的累加上限裁剪函数、会话吊销服务与密码策略模块；修复路径大小写归一、登录 IP 取值、`/uploads` 编码形式穿越、207 脱敏、跨学期一次性去重等。后端测试由 131 增至 153 个。
+
+---
+
+**文件**：`server/src/middleware/securityLog.js`、`server/src/services/auditLogger.js`、`server/src/services/auditRetention.js`、`server/src/middleware/requestContext.js`
+**问题**：
+1. 安全日志用 `appendFileSync`，每个事件阻塞事件循环，而安全事件常与攻击流量同步产生
+2. 单一 `security.log` 无轮转，长期运行会写满磁盘
+3. 条目不含 `request_id`，与 `audit_events` 无法按请求对应
+4. 写失败被 `catch (e) {}` 静默吞掉；`queueUserAudit` 亦以 `.catch(() => {})` 彻底 fire-and-forget
+5. `audit_retention_days` 配置只存不用
+**解决**：改为异步写入 + 按大小轮转（`SECURITY_LOG_MAX_BYTES`/`SECURITY_LOG_KEEP`）+ JSON Lines 格式；引入 `AsyncLocalStorage` 自动注入 `request_id`/`ip`/操作者；写失败降级 stderr（节流）；审计失败计数经 `/api/health` 的 `audit` 字段暴露；新增按保留期清理任务（启动 60 秒后首次执行，此后每 6 小时）。
+
+---
+
+**文件**：`client/src/views/MetricsManage.vue`、`server/src/controllers/metricsController.js`
+**问题**：指标表单的「分值类型」下拉含 `cumulative` 选项，但后端与数据库枚举均为 `fixed`/`tiered`/`formula`，选择该项会直接撞数据库枚举报错；同时手动创建/编辑路径的输入校验缺少 `score_type`、`description`、`score_config` 限制，与导入路径不一致。
+**解决**：前端选项改为 `formula`；`validateMetricInput` 补齐 `score_type` 白名单、`description` 长度上限 2000、`score_config` 序列化上限 4000，与导入路径的 `SCORE_TYPES` 对齐。
 
 ---

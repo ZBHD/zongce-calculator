@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const xss = require('xss');
+const { recordAudit } = require('../services/auditLogger');
 
 // 自定义 xss 配置：拦截 javascript: 等危险协议
 const xssOptions = {
@@ -39,6 +40,7 @@ async function initTable() {
         priority ENUM('normal','urgent') DEFAULT 'normal',
         created_by INT,
         expires_at DATETIME NULL,
+        status ENUM('published','withdrawn') NOT NULL DEFAULT 'published',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     `);
@@ -46,6 +48,7 @@ async function initTable() {
       `ALTER TABLE announcements ADD COLUMN starts_at DATETIME NULL`,
       `ALTER TABLE announcements ADD COLUMN target_role VARCHAR(200) NULL DEFAULT 'all'`,
       `ALTER TABLE announcements ADD COLUMN target_class TEXT NULL`,
+      `ALTER TABLE announcements ADD COLUMN status ENUM('published','withdrawn') NOT NULL DEFAULT 'published'`,
     ];
     for (const sql of migrations) {
       try { await pool.query(sql); console.log('[announcements] 迁移成功:', sql.slice(0, 50)); }
@@ -76,14 +79,23 @@ async function getClassCollegeMap() {
      FROM users
      WHERE class_name IS NOT NULL AND class_name != '' AND college_id IS NOT NULL`
   );
-  return new Map(rows.map(row => [row.class_name, row.college_id]));
+  const map = new Map();
+  for (const row of rows) {
+    if (!map.has(row.class_name)) map.set(row.class_name, new Set());
+    map.get(row.class_name).add(String(row.college_id));
+  }
+  return map;
+}
+
+function scopedClassKey(collegeId, className) {
+  return `${collegeId == null ? '' : String(collegeId)}::${className}`;
 }
 
 async function getCounselorClassMap(counselorIds = []) {
   if (!counselorIds.length) return new Map();
   const placeholders = counselorIds.map(() => '?').join(',');
   const [rows] = await pool.query(
-    `SELECT counselor_id, class_name
+    `SELECT counselor_id, class_name, college_id
      FROM counselor_classes
      WHERE counselor_id IN (${placeholders})`,
     counselorIds
@@ -91,7 +103,7 @@ async function getCounselorClassMap(counselorIds = []) {
   const map = new Map();
   for (const row of rows) {
     if (!map.has(String(row.counselor_id))) map.set(String(row.counselor_id), new Set());
-    map.get(String(row.counselor_id)).add(row.class_name);
+    map.get(String(row.counselor_id)).add(scopedClassKey(row.college_id, row.class_name));
   }
   return map;
 }
@@ -115,7 +127,7 @@ function normalizeTargetRoles(targetRoles, callerRole) {
   return targetRoles;
 }
 
-async function buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId) {
+async function buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId, viewerCollegeId = '') {
   const counselorIds = [...new Set(
     rows
       .filter(row => row.creator_role === 'counselor')
@@ -130,7 +142,7 @@ async function buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserI
   } else if (viewerRole === 'college_admin' || viewerRole === 'school_admin') {
     viewerManagedClasses = new Set();
   } else {
-    viewerManagedClasses = new Set(viewerClass ? [viewerClass] : []);
+    viewerManagedClasses = new Set(viewerClass ? [scopedClassKey(viewerCollegeId, viewerClass)] : []);
   }
 
   return { counselorClassMap, viewerManagedClasses };
@@ -152,11 +164,21 @@ function isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, vi
     return false;
   }
 
+  // 非校级管理员发布的公告必须校验学院归属一致，防止跨学院同名班级越权可见
+  if (['college_admin', 'counselor', 'class_committee'].includes(row.creator_role)
+    && row.creator_college_id != null
+    && String(row.creator_college_id) !== String(viewerCollegeId || '')) {
+    return false;
+  }
+
   // 多值 target_class：只要 viewer 命中任意一个目标班级即可见
   const targetClasses = parseMulti(row.target_class);
   if (targetClasses.length) {
     if (viewerClass && targetClasses.includes(viewerClass)) return true;
-    if ([...context.viewerManagedClasses].some(cls => targetClasses.includes(cls))) return true;
+    const viewerScopedKeys = new Set(
+      targetClasses.map(cls => scopedClassKey(viewerCollegeId, cls))
+    );
+    if ([...context.viewerManagedClasses].some(key => viewerScopedKeys.has(key))) return true;
     return false;
   }
 
@@ -166,12 +188,12 @@ function isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, vi
 
   if (row.creator_role === 'counselor') {
     const managedClasses = context.counselorClassMap.get(String(row.created_by)) || new Set();
-    return [...context.viewerManagedClasses].some(cls => managedClasses.has(cls));
+    return [...context.viewerManagedClasses].some(key => managedClasses.has(key));
   }
 
   if (row.creator_role === 'class_committee') {
     const visibleClass = row.creator_class_name;
-    return !!visibleClass && context.viewerManagedClasses.has(visibleClass);
+    return !!visibleClass && context.viewerManagedClasses.has(scopedClassKey(row.creator_college_id, visibleClass));
   }
 
   return true;
@@ -193,17 +215,18 @@ async function list(req, res) {
     const [rows] = await pool.query(
       `SELECT a.id, a.title, a.content, a.priority,
               COALESCE(a.target_role, 'all') AS target_role,
-              a.target_class, a.starts_at, a.expires_at, a.created_at, a.created_by,
+              a.target_class, a.starts_at, a.expires_at, a.status, a.created_at, a.created_by,
               u.name AS creator_name, u.role AS creator_role,
               u.college_id AS creator_college_id, u.class_name AS creator_class_name
        FROM announcements a
        LEFT JOIN users u ON a.created_by = u.id
-       WHERE (a.expires_at IS NULL OR a.expires_at > NOW())
+       WHERE a.status = 'published'
+         AND (a.expires_at IS NULL OR a.expires_at > NOW())
          AND (a.starts_at IS NULL OR a.starts_at <= NOW())
        ORDER BY a.priority DESC, a.created_at DESC`
     );
 
-    const visibilityContext = await buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId);
+    const visibilityContext = await buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId, viewerCollegeId);
     const data = rows.filter(row =>
       isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, viewerUserId, visibilityContext)
     );
@@ -229,7 +252,7 @@ async function listAll(req, res) {
     const [rows] = await pool.query(
       `SELECT a.id, a.title, a.content, a.priority,
               COALESCE(a.target_role, 'all') AS target_role,
-              a.target_class, a.starts_at, a.expires_at, a.created_at, a.created_by,
+              a.target_class, a.starts_at, a.expires_at, a.status, a.created_at, a.created_by,
               u.name AS creator_name, u.role AS creator_role,
               u.college_id AS creator_college_id, u.class_name AS creator_class_name
        FROM announcements a
@@ -237,10 +260,21 @@ async function listAll(req, res) {
        ORDER BY a.created_at DESC`
     );
 
-    const visibilityContext = await buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId);
-    const data = rows.filter(row =>
-      isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, viewerUserId, visibilityContext)
-    );
+    const requestedStatus = ['published', 'withdrawn', 'expired', 'scheduled'].includes(String(req.query.status))
+      ? String(req.query.status) : 'all';
+    const now = Date.now();
+    const statusFiltered = rows.filter(row => {
+      if (requestedStatus === 'all') return true;
+      if (requestedStatus === 'withdrawn') return row.status === 'withdrawn';
+      if (requestedStatus === 'expired') return row.status === 'published' && row.expires_at && new Date(row.expires_at).getTime() <= now;
+      if (requestedStatus === 'scheduled') return row.status === 'published' && row.starts_at && new Date(row.starts_at).getTime() > now;
+      return row.status === 'published' && (!row.starts_at || new Date(row.starts_at).getTime() <= now) && (!row.expires_at || new Date(row.expires_at).getTime() > now);
+    });
+    const visibilityContext = await buildVisibilityContext(rows, viewerRole, viewerClass, viewerUserId, viewerCollegeId);
+    // 校管承担全量审计职责；其他角色仍按其公告可见范围过滤。
+    const data = viewerRole === 'school_admin'
+      ? statusFiltered
+      : statusFiltered.filter(row => isAnnouncementVisible(row, viewerRole, viewerClass, viewerCollegeId, viewerUserId, visibilityContext));
 
     res.json({ success: true, data });
   } catch (e) {
@@ -307,7 +341,7 @@ async function create(req, res) {
       if (!managedClasses.size) {
         return res.status(400).json({ success: false, message: '当前辅导员未绑定班级，暂不能发布公告' });
       }
-      if (rawTargetClasses.length && rawTargetClasses.some(c => !managedClasses.has(c))) {
+      if (rawTargetClasses.length && rawTargetClasses.some(c => !managedClasses.has(scopedClassKey(caller.college_id, c)))) {
         return res.status(403).json({ success: false, message: '辅导员只能向自己所带班级发布公告' });
       }
     }
@@ -315,8 +349,8 @@ async function create(req, res) {
     if (caller.role === 'college_admin' && rawTargetClasses.length) {
       const classCollegeMap = await getClassCollegeMap();
       for (const cls of rawTargetClasses) {
-        const classCollegeId = classCollegeMap.get(cls);
-        if (!classCollegeId || String(classCollegeId) !== String(caller.college_id)) {
+        const classColleges = classCollegeMap.get(cls);
+        if (!classColleges || !classColleges.has(String(caller.college_id))) {
           return res.status(403).json({ success: false, message: `院学工办只能向本院班级发布公告（${cls}不属于本院）` });
         }
       }
@@ -324,14 +358,15 @@ async function create(req, res) {
 
     const targetClassStr = rawTargetClasses.length ? rawTargetClasses.join(',') : null;
 
-    await pool.query(
+    const [result] = await pool.query(
       `INSERT INTO announcements
        (title, content, priority, created_by, starts_at, expires_at, target_role, target_class)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [title, content, priority, caller.id, starts_at, expires_at, targetRoleStr, targetClassStr]
     );
 
-    res.status(201).json({ success: true });
+    await recordAudit('ANNOUNCEMENT_CREATED', req, { title, priority, targetRoles, targetClasses: rawTargetClasses }, { targetType: 'announcement', targetId: result.insertId });
+    res.status(201).json({ success: true, data: { id: result.insertId } });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -339,12 +374,14 @@ async function create(req, res) {
 
 async function remove(req, res) {
   try {
-    const [[ann]] = await pool.query('SELECT created_by FROM announcements WHERE id=?', [req.params.id]);
+    const [[ann]] = await pool.query('SELECT id, created_by, status FROM announcements WHERE id=?', [req.params.id]);
     if (!ann) return res.status(404).json({ success: false, message: '公告不存在' });
     if (req.user.role !== 'school_admin' && String(ann.created_by) !== String(req.user.id)) {
-      return res.status(403).json({ success: false, message: '只能删除自己发布的公告' });
+      return res.status(403).json({ success: false, message: '只能撤回自己发布的公告' });
     }
-    await pool.query('DELETE FROM announcements WHERE id = ?', [req.params.id]);
+    if (ann.status === 'withdrawn') return res.json({ success: true, data: { alreadyWithdrawn: true } });
+    await pool.query("UPDATE announcements SET status='withdrawn' WHERE id = ?", [req.params.id]);
+    await recordAudit('ANNOUNCEMENT_WITHDRAWN', req, { previousStatus: ann.status }, { targetType: 'announcement', targetId: ann.id });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });

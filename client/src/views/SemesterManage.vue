@@ -1,15 +1,17 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue'
-import axios from 'axios'
+import { createApiClient } from '../services/apiClient'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import ExportJobsPanel from '../components/ExportJobsPanel.vue'
+import { useExportJobs } from '../composables/useExportJobs'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-const ax = axios.create({ baseURL: API })
-ax.interceptors.request.use(cfg => {
-  const t = localStorage.getItem('token')
-  if (t) cfg.headers.Authorization = `Bearer ${t}`
-  return cfg
-})
+const API = import.meta.env.VITE_API_URL || '/api'
+const ax = createApiClient(API)
+const token = () => localStorage.getItem('token')
+// 佐证材料 ZIP 走异步任务：几个学期累计的附件可以到几百兆，同步下载必然超时
+const exportJobs = useExportJobs(API, token)
+const jobsPanel = ref(null)
+const lastCreatedId = ref('')
 
 const list = ref([])
 const loading = ref(false)
@@ -90,6 +92,18 @@ const downloadMenuRow = ref(null)
 
 async function downloadFile(type, row) {
   downloadMenuRow.value = null
+  // materials 是 ZIP，体量大、打包慢 —— 走异步任务，完成后在下方面板下载
+  if (type === 'materials') {
+    const job = await exportJobs.create({ kind: 'materials', semester_id: row.id })
+    if (job) {
+      lastCreatedId.value = job.id
+      jobsPanel.value?.refresh()
+      ElMessage.success(`「${row.name}」佐证材料已加入导出队列`)
+    } else {
+      ElMessage.error(exportJobs.error.value || '导出失败')
+    }
+    return
+  }
   try {
     const res = await ax.get(`/export/${type}/${row.id}`, { responseType: 'blob' })
     const urlObj = URL.createObjectURL(res.data)
@@ -103,11 +117,13 @@ async function downloadFile(type, row) {
 }
 
 async function downloadAll(row) {
-  ElMessage.info('开始下载三个文件，请稍候…')
-  for (const type of ['ranking', 'academic', 'materials']) {
+  ElMessage.info('正在下载两个排名表并提交佐证材料打包任务…')
+  for (const type of ['ranking', 'academic']) {
     await downloadFile(type, row)
     await new Promise(r => setTimeout(r, 400))
   }
+  // 佐证材料是大 ZIP，只能入队列；完成后在下方「导出任务」下载
+  await downloadFile('materials', row)
 }
 
 async function activateSemester(row) {
@@ -277,10 +293,21 @@ async function archiveSemester(row) {
         </div>
       </div>
     </div>
+
+    <!-- 导出任务：佐证材料 ZIP 是分钟级打包，完成后在这里下载 -->
+    <ExportJobsPanel
+      ref="jobsPanel"
+      class="sm-jobs"
+      :api-base="API"
+      :token="token"
+      :last-created-id="lastCreatedId"
+    />
   </div>
 </template>
 
 <style scoped>
+.sm-jobs { margin-top: 22px; }
+
 @keyframes pageFadeUp {
   from { opacity: 0; transform: translateY(14px); }
   to   { opacity: 1; transform: translateY(0); }

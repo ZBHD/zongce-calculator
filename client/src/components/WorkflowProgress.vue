@@ -1,18 +1,22 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import axios from 'axios'
+import { createApiClient } from '../services/apiClient'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { readStoredUser } from '../utils/safeUser'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const props = defineProps({
+  readOnly: {
+    type: Boolean,
+    default: false,
+  },
+})
+
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const user = JSON.parse(localStorage.getItem('user') || '{}')
+const user = readStoredUser()
 const role = user.role
 
-const ax = axios.create({ baseURL: API })
-ax.interceptors.request.use(cfg => {
-  cfg.headers.Authorization = `Bearer ${token()}`
-  return cfg
-})
+const ax = createApiClient(API)
 
 const list = ref([])
 const semId = ref(null)
@@ -43,8 +47,8 @@ function stagePercent(stage) {
 // counselor: can return class_submitted → student_filling
 // college_admin: can submit counselor_confirmed → college_submitted
 // college_admin: can return counselor_confirmed → class_submitted
-const canConfirm = computed(() => role === 'counselor')
-const canCollegeSubmit = computed(() => role === 'college_admin')
+const canConfirm = computed(() => !props.readOnly && role === 'counselor')
+const canCollegeSubmit = computed(() => !props.readOnly && role === 'college_admin')
 
 async function fetchData() {
   loading.value = true
@@ -232,7 +236,7 @@ onMounted(fetchData)
           </div>
           <div class="wfp-bar-wrap">
             <div class="wfp-bar-track">
-              <div class="wfp-bar-fill" :style="{ width: stagePercent(row.stage) + '%' }"></div>
+              <div class="wfp-bar-fill" :style="{ '--progress': stagePercent(row.stage) + '%' }"></div>
             </div>
             <div class="wfp-bar-steps">
               <span
@@ -270,7 +274,7 @@ onMounted(fetchData)
   gap: 24px;
   background: linear-gradient(135deg, #FEF3F2 0%, #FFF7F6 100%);
   border: 1px solid #FECACA;
-  border-left: 4px solid #C8392B;
+  border-color: #FECACA;
   border-radius: 12px;
   padding: 20px 24px;
   margin-bottom: 24px;
@@ -358,7 +362,7 @@ onMounted(fetchData)
 }
 .wfp-row:hover { box-shadow: 0 2px 12px rgba(0,0,0,0.07); }
 .wfp-row-mine {
-  border-left: 3px solid #C8392B;
+  border-color: rgb(217, 148, 139); border-color: color-mix(in srgb, #C8392B 48%, var(--border));
   background: linear-gradient(90deg, #FEF7F6 0%, var(--card-bg) 30%);
 }
 .wfp-mine-tag {
@@ -415,7 +419,7 @@ onMounted(fetchData)
 
 .wfp-bar-wrap { }
 .wfp-bar-track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; margin-bottom: 8px; }
-.wfp-bar-fill { height: 100%; background: var(--accent, #C8392B); border-radius: 2px; transition: width 0.5s cubic-bezier(0.22,1,0.36,1); }
+.wfp-bar-fill { width: 100%; height: 100%; background: var(--accent, #C8392B); border-radius: 2px; transform: scaleX(var(--progress, 0%)); transform-origin: left center; transition: transform 0.5s cubic-bezier(0.22,1,0.36,1); will-change: transform; }
 .wfp-bar-steps { display: flex; justify-content: space-between; }
 .wfp-step { font-size: 10px; color: var(--text-3); transition: color 0.2s; }
 .wfp-step.active { color: var(--text-1); font-weight: 600; }

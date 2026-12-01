@@ -1,21 +1,32 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import axios from 'axios'
+import { createApiClient } from '../services/apiClient'
 import { ElMessage } from 'element-plus'
+import ExportJobsPanel from './ExportJobsPanel.vue'
+import { useExportJobs } from '../composables/useExportJobs'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
+const API = import.meta.env.VITE_API_URL || '/api'
 const token = () => localStorage.getItem('token')
-const ax = axios.create({ baseURL: API })
-ax.interceptors.request.use(cfg => {
-  cfg.headers.Authorization = `Bearer ${token()}`
-  return cfg
-})
+const ax = createApiClient(API)
 
 const colleges = ref([])
 const activeSemester = ref(null)
-const workflowMap = ref({}) // college_name -> { submitted_classes, total_classes }
+const workflowMap = ref({}) // college_id -> { submitted, total }
 const loading = ref(false)
 const downloading = ref({})
+// 大包 ZIP 走异步任务（校级要导全院，体量更大），小 xlsx 仍走同步接口
+const exportJobs = useExportJobs(API, token)
+const jobsPanel = ref(null)
+const lastCreatedId = ref('')
+
+async function startZipJob(kind, collegeId) {
+  if (!activeSemester.value) { ElMessage.warning('未找到活跃学期'); return }
+  const job = await exportJobs.create({
+    kind, semester_id: activeSemester.value.id, college_id: collegeId || undefined,
+  })
+  if (job) { lastCreatedId.value = job.id; jobsPanel.value?.refresh() }
+  else if (exportJobs.error.value) ElMessage.error(exportJobs.error.value)
+}
 
 async function fetchData() {
   loading.value = true
@@ -30,20 +41,15 @@ async function fetchData() {
     if (activeSemester.value?.id) {
       const wfRes = await ax.get(`/workflow/overview?semester_id=${activeSemester.value.id}`).catch(() => ({ data: { data: [] } }))
       const wfData = wfRes.data.data || []
-      // Group by college via users — use workflow stage to determine submission status
-      // college_submitted or finalized means the college has submitted to school
+      // workflow/overview already returns the authoritative college_id for each
+      // class. Do not re-map by class_name through /users: that endpoint caps
+      // pageSize at 100 and class names may be reused across colleges.
       const map = {}
       for (const col of colleges.value) {
         map[col.id] = { total: 0, submitted: 0 }
       }
-      // Get users to map class_name -> college_id
-      const usersRes = await ax.get('/users?pageSize=9999').catch(() => ({ data: { data: [] } }))
-      const classCollegeMap = {}
-      for (const u of (usersRes.data.data || [])) {
-        if (u.class_name && u.college_id) classCollegeMap[u.class_name] = u.college_id
-      }
       for (const wf of wfData) {
-        const colId = classCollegeMap[wf.class_name]
+        const colId = wf.college_id
         if (!colId || !map[colId]) continue
         map[colId].total++
         if (['college_submitted', 'finalized'].includes(wf.stage)) map[colId].submitted++
@@ -70,12 +76,10 @@ async function download(type, college) {
     } else if (type === 'academic') {
       url = `${API}/export/academic/${semId}`
       filename = `${college.name}_学习成绩排名.xlsx`
-    } else if (type === 'package') {
-      url = `${API}/export/college-package/${semId}?college_id=${college.id}`
-      filename = `${college.name}_综测材料包.zip`
     } else {
-      url = `${API}/export/materials/${semId}`
-      filename = `${college.name}_佐证材料.zip`
+      // 全院材料包 / 全院佐证材料都是几十到上百兆，同步下载必然撞 20 秒超时
+      await startZipJob(type === 'package' ? 'college-package' : 'materials', college.id)
+      return
     }
     const res = await ax.get(url, { responseType: 'blob' })
     const blob = new Blob([res.data])
@@ -105,6 +109,15 @@ onMounted(fetchData)
       <div class="sa-semester sa-no-sem" v-else>暂无活跃学期</div>
     </div>
 
+    <!-- 导出任务面板：ZIP 是分钟级打包，完成后在这里下载 -->
+    <ExportJobsPanel
+      ref="jobsPanel"
+      class="sa-jobs"
+      :api-base="API"
+      :token="token"
+      :last-created-id="lastCreatedId"
+    />
+
     <div v-if="loading" class="sa-loading">加载中…</div>
 
     <div v-else-if="!colleges.length" class="sa-empty">
@@ -121,8 +134,8 @@ onMounted(fetchData)
       >
         <div class="sa-card-head">
           <div class="sa-college-name">{{ col.name }}</div>
-          <div class="sa-badge" :class="workflowMap[col.id]?.submitted > 0 ? 'sa-badge-ok' : 'sa-badge-wait'">
-            {{ workflowMap[col.id]?.submitted > 0 ? '已提交' : '待提交' }}
+          <div class="sa-badge" :class="workflowMap[col.id]?.total > 0 && workflowMap[col.id].submitted === workflowMap[col.id].total ? 'sa-badge-ok' : 'sa-badge-wait'">
+            {{ workflowMap[col.id]?.total > 0 && workflowMap[col.id].submitted === workflowMap[col.id].total ? '已提交' : '待提交' }}
           </div>
         </div>
 
@@ -134,7 +147,7 @@ onMounted(fetchData)
           <div class="sa-progress-bar">
             <div
               class="sa-progress-fill"
-              :style="{ width: workflowMap[col.id]?.total ? Math.round(workflowMap[col.id].submitted / workflowMap[col.id].total * 100) + '%' : '0%' }"
+              :style="{ '--progress': workflowMap[col.id]?.total ? Math.round(workflowMap[col.id].submitted / workflowMap[col.id].total * 100) + '%' : '0%' }"
             ></div>
           </div>
         </div>
@@ -162,6 +175,9 @@ onMounted(fetchData)
   from { opacity: 0; transform: translateY(14px); }
   to   { opacity: 1; transform: translateY(0); }
 }
+
+/* 导出任务面板 */
+.sa-jobs { margin-bottom: 20px; }
 
 .sa-page {
   padding: 32px;
@@ -292,7 +308,11 @@ onMounted(fetchData)
   height: 100%;
   background: #059669;
   border-radius: 2px;
-  transition: width 0.4s ease;
+   width: 100%;
+   transform: scaleX(var(--progress, 0%));
+   transform-origin: left center;
+   transition: transform 0.4s ease;
+   will-change: transform;
 }
 
 .sa-divider {

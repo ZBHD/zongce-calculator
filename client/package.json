@@ -1,0 +1,37 @@
+{
+  "name": "client",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test:contracts": "node tests/ui-contract.test.mjs"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "axios": "^1.20.0",
+    "element-plus": "^2.13.6",
+    "vue": "^3.5.30",
+    "vue-router": "^4.6.4"
+  },
+  "devDependencies": {
+    "@csstools/postcss-color-mix-function": "^4.0.12",
+    "@vitejs/plugin-vue": "^6.0.5",
+    "autoprefixer": "^10.6.0",
+    "postcss": "^8.5.28",
+    "vite": "^8.0.1"
+  },
+  "browserslist": [
+    "chrome >= 61",
+    "safari >= 12",
+    "ios_saf >= 12",
+    "firefox >= 60",
+    "edge >= 18",
+    "android >= 8",
+    "and_chr >= 61",
+    "samsung >= 8",
+    "not dead"
+  ]
+}

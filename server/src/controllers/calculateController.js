@@ -262,9 +262,53 @@ function calcCompScore(comps, type) {
   }, 0);
 }
 
+const CALCULATION_ARRAY_FIELDS = {
+  academic: ['teamComps', 'indComps', 'innovProjects', 'socialTeam', 'socialInd', 'papers'],
+  moral: ['teamPolitical', 'indPolitical'],
+  physical: ['teamComps', 'indComps'],
+};
+const MAX_CALCULATION_ITEMS = 500;
+
+function validateCalculationPayload(body) {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) return false;
+  for (const [sectionName, arrayFields] of Object.entries(CALCULATION_ARRAY_FIELDS)) {
+    const section = body[sectionName];
+    if (section === undefined || section === null) continue;
+    if (typeof section !== 'object' || Array.isArray(section)) return false;
+    for (const field of arrayFields) {
+      if (section[field] !== undefined
+        && (!Array.isArray(section[field]) || section[field].length > MAX_CALCULATION_ITEMS)) {
+        return false;
+      }
+    }
+  }
+  // JSON normally cannot carry NaN/Infinity, but direct callers and test
+  // harnesses can. Reject those values (and negative counters) before any
+  // arithmetic so score totals cannot be poisoned by non-finite input.
+  const visit = (value, key = '', depth = 0) => {
+    if (depth > 8) return false;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return false;
+      if (value < 0) return false;
+      if (/avg/i.test(key) && value > 100) return false;
+      return true;
+    }
+    if (Array.isArray(value)) return value.every(item => visit(item, key, depth + 1));
+    if (value && typeof value === 'object') {
+      return Object.entries(value).every(([childKey, child]) => visit(child, childKey, depth + 1));
+    }
+    return value === null || ['string', 'boolean'].includes(typeof value);
+  };
+  if (!visit(body)) return false;
+  return true;
+}
+
 // ---- 接口入口 ----
 function calculate(req, res) {
   try {
+    if (!validateCalculationPayload(req.body)) {
+      return res.status(400).json({ success: false, message: '计算参数格式或数组长度无效' });
+    }
     const { academic, moral, physical } = req.body;
 
     const academicResult = calcAcademic(academic || {});
@@ -296,14 +340,82 @@ function calculate(req, res) {
  * 只有 status='approved' 的记录才计入。
  */
 const pool = require('../config/db');
+const { STUDENT_ROLES } = require('../constants/roles');
+
+function canReadCalculatedScore(caller, target, counselorClasses = []) {
+  if (!caller || !target) return false;
+  if (String(caller.id) === String(target.id)) return true;
+  if (caller.role === 'school_admin') return true;
+  if (caller.role === 'student') return false;
+  if (caller.role === 'class_committee') {
+    return Boolean(caller.class_name && target.class_name === caller.class_name
+      && (caller.college_id == null || target.college_id == null
+        || String(caller.college_id) === String(target.college_id)));
+  }
+  if (caller.role === 'counselor') {
+    return Array.isArray(counselorClasses) && counselorClasses.some(scope => {
+      if (typeof scope === 'string') return scope === target.class_name;
+      return scope && scope.class_name === target.class_name
+        && (scope.college_id == null || target.college_id == null
+          || String(scope.college_id) === String(target.college_id));
+    });
+  }
+  if (caller.role === 'college_admin') {
+    return caller.college_id !== null && caller.college_id !== undefined
+      && target.college_id !== null && target.college_id !== undefined
+      && String(caller.college_id) === String(target.college_id);
+  }
+  return false;
+}
+
+function parseRouteId(value) {
+  const text = String(value ?? '').trim();
+  if (!/^\d+$/.test(text)) return null;
+  const parsed = Number(text);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
 
 async function calculateFromDB(req, res) {
   try {
     const { userId, semesterId } = req.params;
+    const targetId = parseRouteId(userId);
+    const termId = parseRouteId(semesterId);
+    if (targetId === null || termId === null) {
+      return res.status(400).json({ success: false, message: '用户ID或学期ID无效' });
+    }
 
-    // 权限校验：学生只能查询自己的分数
-    if (req.user.role === 'student' && parseInt(userId) !== req.user.id) {
-      return res.status(403).json({ success: false, message: '只能查询自己的综测分数' });
+    const [[caller]] = await pool.query(
+      'SELECT id, role, college_id, class_name, is_archived FROM users WHERE id=?', [req.user.id]
+    );
+    if (!caller || caller.is_archived) {
+      return res.status(401).json({ success: false, message: '账号已失效，请重新登录' });
+    }
+    const [[target]] = await pool.query(
+      'SELECT id, role, college_id, class_name, is_archived FROM users WHERE id=?', [targetId]
+    );
+    // 查自己的分数不看角色：班委（以及辅导员/院级管理员）本人同样是学生身份，
+    // 他们的申报照样要审批、照样算综测分。此前一律要求 target.role === 'student'，
+    // 于是班委点开「我的成绩」只会拿到 404「学生不存在」——分数根本没地方看。
+    // 查别人时仍然只允许学生作为被查对象，越权面没有变化。
+    const isSelf = Boolean(target) && String(caller.id) === String(targetId);
+    if (!target || (!isSelf && !STUDENT_ROLES.includes(target.role))) {
+      return res.status(404).json({ success: false, message: '学生不存在' });
+    }
+    let counselorClasses = [];
+    if (caller.role === 'counselor') {
+      const [rowsForCounselor] = await pool.query(
+        'SELECT class_name, college_id FROM counselor_classes WHERE counselor_id=?', [caller.id]
+      );
+      counselorClasses = rowsForCounselor;
+    }
+    if (!canReadCalculatedScore(caller, target, counselorClasses)) {
+      return res.status(403).json({ success: false, message: '无权查询该学生的综测分数' });
+    }
+    const [[semester]] = await pool.query(
+      'SELECT id FROM semesters WHERE id=?', [termId]
+    );
+    if (!semester) {
+      return res.status(404).json({ success: false, message: '学期不存在' });
     }
 
     // 查出该学生本学期所有已审核通过的申请（含指标分类信息）
@@ -314,7 +426,7 @@ async function calculateFromDB(req, res) {
        JOIN metric_categories mc2 ON m.category_id = mc2.id
        JOIN metric_categories mc1 ON mc2.parent_id = mc1.id
        WHERE a.user_id = ? AND a.semester_id = ? AND a.status = 'approved'`,
-      [userId, semesterId]
+      [targetId, termId]
     );
 
     // 按一级分类汇总 score_approved
@@ -327,9 +439,9 @@ async function calculateFromDB(req, res) {
     }
 
     // 各类满分封顶
-    const academic = Math.min(academicRaw, 60);
-    const moral    = Math.min(moralRaw,    25);
-    const physical = Math.min(physicalRaw, 15);
+    const academic = Math.max(0, Math.min(academicRaw, 60));
+    const moral    = Math.max(0, Math.min(moralRaw,    25));
+    const physical = Math.max(0, Math.min(physicalRaw, 15));
 
     // 加权总分
     const total = parseFloat((academic + moral + physical).toFixed(2));
@@ -343,4 +455,10 @@ async function calculateFromDB(req, res) {
   }
 }
 
-module.exports = { calculate, calculateFromDB };
+module.exports = {
+  calculate,
+  calculateFromDB,
+  canReadCalculatedScore,
+  parseRouteId,
+  validateCalculationPayload,
+};

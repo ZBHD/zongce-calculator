@@ -1,0 +1,87 @@
+# Node.js 依赖和构建目录
+node_modules/
+dist/
+
+# 环境变量配置 (实际密钥应通过其他安全方式管理)
+.env
+password.md
+password.md*
+CLAUDE.md
+
+# IDE 和系统文件
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 本地缓存和扩展目录
+.claude/
+
+# 日志和临时文件
+logs/
+!logs/buglog.md
+server/full_dump.sql
+server/reset_users.sql
+
+# 测试产物
+tests/
+e2e/
+test-results/
+playwright.config.js
+
+# 服务器端一次性脚本
+server/check_server.js
+server/analyze-hdu.js
+server/reset-*.js
+server/test_*
+server/uploads/*.png
+
+# 个人文档或测试文件夹，不纳入版本控制
+documents/
+
+# 项目根目录零散脚本和工具，忽略所有 JS，允许 README.md
+/*.js
+!/README.md
+
+# 其他可能生成的系统文件
+*.log
+*.tmp
+*.bak
+
+# 忽略所有目录下的 JSON 文件                                                                                       
+*.json 
+
+# 根版构建与部署所需的依赖清单（必须可复现）
+!client/package.json
+!client/package-lock.json
+!server/package.json
+!server/package-lock.json
+
+# 部署脚本（deploy.sh 保留跟踪，deploy_server.sh 等一次性脚本已清理）
+deploy_server.sh
+deploy.sh
+
+# Ignore per-package env files
+client/.env*
+server/.env* 
+
+.worktrees/
+
+# MVP 已退役（2026-09-14），不再使用；同时避免历史遗留文件被重新加入
+MVP/
+
+# 构建/部署产物（不入库）
+*.tar.gz
+deploy-*.tar.gz
+artifacts/
+.superpowers/
+
+# 导出产物（含全班成绩与佐证材料，绝不入库）
+server/exports/
+
+# 私有生产运维、部署与试点数据脚本（仅本地保留）
+deploy_123_zc.sh
+server/scripts/seed_zc_pilot.js
+scripts/e2e-pilot-smoke.mjs
+scripts/incident-*.sh
+scripts/retire-*.sh
+scripts/ops-pm2-logrotate.sh

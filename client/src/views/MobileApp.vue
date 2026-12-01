@@ -11,10 +11,11 @@ import CommitteeMobileMe from '../components/mobile/CommitteeMobileMe.vue'
 import CounselorMobileHome from '../components/mobile/CounselorMobileHome.vue'
 import CounselorMobileConfirm from '../components/mobile/CounselorMobileConfirm.vue'
 import CounselorMobileAnnouncements from '../components/mobile/CounselorMobileAnnouncements.vue'
+import { readStoredUser } from '../utils/safeUser'
 
 const route = useRoute()
 const router = useRouter()
-const user = computed(() => JSON.parse(localStorage.getItem('user') || '{}'))
+const user = computed(() => readStoredUser())
 const role = computed(() => user.value.role || 'student')
 
 function parseTab(metaTab) {

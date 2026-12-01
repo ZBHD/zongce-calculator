@@ -128,7 +128,7 @@ onMounted(fetchData)
   margin-bottom: 12px;
   padding: 10px 12px;
   background: rgba(200, 57, 43, 0.08);
-  border-left: 3px solid #C8392B;
+  border: 1px solid rgba(200,57,43,0.35);
   border-radius: 6px;
   font-size: 13px;
   color: #C8392B;
@@ -166,7 +166,7 @@ onMounted(fetchData)
   margin-bottom: 10px;
 }
 .cmc-card-pending {
-  border-left: 3px solid #C8392B;
+  border-color: rgba(200,57,43,0.45);
 }
 .cmc-card-done {
   opacity: 0.72;

@@ -1,4 +1,12 @@
 const pool = require('../config/db');
+const { recordAudit } = require('../services/auditLogger');
+
+function sanitizeSemesterForRole(row, role) {
+  const copy = { ...row };
+  // Snapshot contains student-level PII and is platform-operations data.
+  if (role !== 'school_admin') delete copy.stats_snapshot;
+  return copy;
+}
 
 // GET /api/semesters
 async function list(req, res) {
@@ -6,11 +14,7 @@ async function list(req, res) {
     const [rows] = await pool.query('SELECT * FROM semesters ORDER BY id DESC');
     // 安全修复：非管理员角色不返回 stats_snapshot（含其他学生姓名、学号、分数等隐私数据）
     const role = req.user?.role || '';
-    if (!['school_admin', 'college_admin'].includes(role)) {
-      for (const row of rows) {
-        delete row.stats_snapshot;
-      }
-    }
+    for (let i = 0; i < rows.length; i++) rows[i] = sanitizeSemesterForRole(rows[i], role);
     res.json({ success: true, data: rows });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -24,7 +28,7 @@ async function getActive(req, res) {
       'SELECT * FROM semesters WHERE is_active = 1 ORDER BY id DESC LIMIT 1'
     );
     if (!rows.length) return res.status(404).json({ success: false, message: '无激活学期' });
-    res.json({ success: true, data: rows[0] });
+    res.json({ success: true, data: sanitizeSemesterForRole(rows[0], req.user?.role || '') });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
@@ -42,6 +46,7 @@ async function create(req, res) {
       'INSERT INTO semesters (name, start_date, end_date, submit_deadline, is_active) VALUES (?, ?, ?, ?, ?)',
       [name, start_date || null, end_date || null, submit_deadline || null, is_active ? 1 : 0]
     );
+    await recordAudit('semester.created', req, { name, is_active: Boolean(is_active) }, { targetType: 'semester', targetId: result.insertId });
     res.status(201).json({ success: true, data: { id: result.insertId } });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -52,6 +57,11 @@ async function create(req, res) {
 async function update(req, res) {
   try {
     const { name, start_date, end_date, submit_deadline, is_active } = req.body;
+    const [[existing]] = await pool.query('SELECT id, is_archived FROM semesters WHERE id = ?', [req.params.id]);
+    if (!existing) return res.status(404).json({ success: false, message: '学期不存在' });
+    if (Number(existing.is_archived) === 1 && is_active) {
+      return res.status(409).json({ success: false, message: '已归档学期不可重新激活' });
+    }
     const fields = [];
     const values = [];
     if (name !== undefined) { fields.push('name = ?'); values.push(name); }
@@ -67,6 +77,7 @@ async function update(req, res) {
     if (!fields.length) return res.status(400).json({ success: false, message: '无更新字段' });
     values.push(req.params.id);
     await pool.query(`UPDATE semesters SET ${fields.join(', ')} WHERE id = ?`, values);
+    await recordAudit('semester.updated', req, { fields: Object.keys(req.body || {}) }, { targetType: 'semester', targetId: req.params.id });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
@@ -116,6 +127,7 @@ async function archive(req, res) {
       'UPDATE semesters SET is_archived = 1, is_active = 0, stats_snapshot = ? WHERE id = ?',
       [JSON.stringify(Object.values(snapshot)), id]
     );
+    await recordAudit('semester.archived', req, { snapshot_count: Object.keys(snapshot).length }, { targetType: 'semester', targetId: id });
 
     res.json({ success: true, snapshot_count: Object.keys(snapshot).length });
   } catch (e) {
@@ -127,10 +139,11 @@ async function archive(req, res) {
 async function lock(req, res) {
   try {
     await pool.query('UPDATE semesters SET is_active = 0 WHERE id = ?', [req.params.id]);
+    await recordAudit('semester.locked', req, {}, { targetType: 'semester', targetId: req.params.id });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
 }
 
-module.exports = { list, getActive, create, update, archive, lock };
+module.exports = { list, getActive, create, update, archive, lock, sanitizeSemesterForRole };

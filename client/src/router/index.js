@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { readStoredUser } from '../utils/safeUser'
 
 const Login = () => import('../views/Login.vue')
 const Home = () => import('../views/Home.vue')
@@ -15,6 +16,7 @@ const ROLE_HOME = {
   counselor:       '/counselor/dashboard',
   college_admin:   '/college/dashboard',
   school_admin:    '/school/dashboard',
+  super_admin:     '/platform/dashboard',
 }
 
 // 各角色默认首页（移动端，仅前三个角色支持）
@@ -31,6 +33,7 @@ const ROLE_PREFIXES = {
   counselor:       ['/counselor', '/m/counselor', '/m/home', '/m/submit', '/m/apps', '/m/simulate'],
   college_admin:   ['/college'],
   school_admin:    ['/school'],
+  super_admin:     ['/platform'],
 }
 
 const roleMeta = (role, panel) => ({ requiresAuth: true, requiredRole: role, panel })
@@ -41,7 +44,7 @@ const routes = [
   {
     path: '/',
     redirect: () => {
-      const user = JSON.parse(localStorage.getItem('user') || '{}')
+      const user = readStoredUser()
       const role = user.role || 'student'
       if (isMobile() && ROLE_HOME_MOBILE[role]) return ROLE_HOME_MOBILE[role]
       return ROLE_HOME[role] || '/login'
@@ -50,7 +53,7 @@ const routes = [
   {
     path: '/home',
     redirect: () => {
-      const user = JSON.parse(localStorage.getItem('user') || '{}')
+      const user = readStoredUser()
       const role = user.role || 'student'
       if (isMobile() && ROLE_HOME_MOBILE[role]) return ROLE_HOME_MOBILE[role]
       return ROLE_HOME[role] || '/login'
@@ -79,15 +82,23 @@ const routes = [
 
   // ── 辅导员端 ────────────────────────────────────────────
   { path: '/counselor/dashboard',     component: Home, meta: roleMeta('counselor', 'counselor-home') },
+  // Keep the confirmation task discoverable for bookmarks and older links;
+  // desktop confirmation actions live on the counselor workbench.
+  { path: '/counselor/confirm',       redirect: '/counselor/dashboard' },
+  { path: '/counselor/users',         component: Home, meta: roleMeta('counselor', 'counselor-users') },
   { path: '/counselor/announcements', component: Home, meta: roleMeta('counselor', 'counselor-announcements') },
 
   // ── 院学工办端 ──────────────────────────────────────────
   { path: '/college/dashboard',     component: Home, meta: roleMeta('college_admin', 'college-home') },
-  { path: '/college/progress',      redirect: '/college/audit' },
+  { path: '/college/progress',      component: Home, meta: roleMeta('college_admin', 'college-progress') },
   { path: '/college/audit',         component: Home, meta: roleMeta('college_admin', 'college-audit') },
   { path: '/college/metrics',       component: Home, meta: roleMeta('college_admin', 'college-metrics') },
   { path: '/college/users',         component: Home, meta: roleMeta('college_admin', 'college-users') },
+  { path: '/college/counselor-classes', component: Home, meta: roleMeta('college_admin', 'college-counselor-classes') },
+  { path: '/college/logs',          component: Home, meta: roleMeta('college_admin', 'college-logs') },
   { path: '/college/announcements', component: Home, meta: roleMeta('college_admin', 'college-announcements') },
+  { path: '/college/import-history', component: Home, meta: roleMeta('college_admin', 'college-import-history') },
+  { path: '/college/templates', component: Home, meta: roleMeta('college_admin', 'college-templates') },
 
   // ── 校学工办端 ──────────────────────────────────────────
   { path: '/school/dashboard',        component: Home, meta: roleMeta('school_admin', 'school-home') },
@@ -97,8 +108,21 @@ const routes = [
   { path: '/school/metrics',          component: Home, meta: roleMeta('school_admin', 'school-metrics') },
   { path: '/school/semesters',        component: Home, meta: roleMeta('school_admin', 'school-semesters') },
   { path: '/school/colleges',         component: Home, meta: roleMeta('school_admin', 'school-colleges') },
-  { path: '/school/counselor-classes',component: Home, meta: roleMeta('school_admin', 'school-counselor-classes') },
+  { path: '/school/logs',            component: Home, meta: roleMeta('school_admin', 'school-logs') },
   { path: '/school/announcements',    component: Home, meta: roleMeta('school_admin', 'school-announcements') },
+  // 辅导员/班级、导入历史、模板管理已下放院级（校级只管宏观/全校）。
+  // 保留重定向而不是删掉，旧书签与浏览器历史不会落到空白页。
+  { path: '/school/counselor-classes', redirect: '/school/dashboard' },
+  { path: '/school/import-history',    redirect: '/school/dashboard' },
+  { path: '/school/templates',         redirect: '/school/dashboard' },
+
+  // ── 平台超级管理员端 ───────────────────────────────────
+  { path: '/platform/dashboard', component: Home, meta: roleMeta('super_admin', 'platform-dashboard') },
+  { path: '/platform/schools', component: Home, meta: roleMeta('super_admin', 'platform-schools') },
+  { path: '/platform/registry', component: Home, meta: roleMeta('super_admin', 'platform-registry') },
+  { path: '/platform/accounts', component: Home, meta: roleMeta('super_admin', 'platform-accounts') },
+  { path: '/platform/audit', component: Home, meta: roleMeta('super_admin', 'platform-audit') },
+  { path: '/platform/security', component: Home, meta: roleMeta('super_admin', 'platform-security') },
 
   // ── 移动端：学生 ────────────────────────────────────────
   { path: '/m/home',     component: MobileApp, meta: mobileMeta('home') },
@@ -126,8 +150,11 @@ const router = createRouter({
 
 router.beforeEach((to, _from, next) => {
   const token = localStorage.getItem('token')
-  const user  = JSON.parse(localStorage.getItem('user') || '{}')
+  const user  = readStoredUser()
   const role  = user.role || ''
+  // Cookie-only deployments intentionally do not expose a JWT to JS; the
+  // non-sensitive user profile is the local navigation session marker.
+  const hasSession = Boolean(token || user.id)
   const mobile = isMobile()
 
   // query 参数白名单过滤，防止不可信参数注入
@@ -140,13 +167,13 @@ router.beforeEach((to, _from, next) => {
   }
 
   // 未登录访问需认证路由 → 跳登录页
-  if (to.meta.requiresAuth && !token) {
+  if (to.meta.requiresAuth && !hasSession) {
     next('/login')
     return
   }
 
   // 已登录访问 /login → 跳对应首页
-  if (to.path === '/login' && token && role) {
+  if (to.path === '/login' && hasSession && role) {
     const home = (mobile && ROLE_HOME_MOBILE[role]) ? ROLE_HOME_MOBILE[role] : ROLE_HOME[role]
     if (!home) {
       // role 无法识别（如旧的 admin），清除登录状态
@@ -160,7 +187,7 @@ router.beforeEach((to, _from, next) => {
   }
 
   // 未登录则放行（/login 本身不需要 token）
-  if (!token) { next(); return }
+  if (!hasSession) { next(); return }
 
   // 移动端路由无 requiredRole，单独按 ROLE_PREFIXES 校验前缀
   if (to.path.startsWith('/m') && to.meta.requiresAuth) {
@@ -177,7 +204,7 @@ router.beforeEach((to, _from, next) => {
   if (to.meta.requiredRole) {
     const allowedPrefixes = ROLE_PREFIXES[role] || []
     const pathOk = allowedPrefixes.some(prefix => to.path.startsWith(prefix))
-    if (!pathOk) {
+    if (role !== to.meta.requiredRole || !pathOk) {
       const home = (mobile && ROLE_HOME_MOBILE[role]) ? ROLE_HOME_MOBILE[role] : ROLE_HOME[role]
       if (!home) {
         localStorage.removeItem('token')

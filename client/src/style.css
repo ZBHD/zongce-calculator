@@ -25,6 +25,14 @@
   --sidebar-text: rgba(250,250,248,0.45);
   --sidebar-text-active: #FAFAF8;
   --sidebar-border: rgba(255,255,255,0.07);
+
+  /* 动效令牌：时长按「距离与复杂度」分档，入场减速到位、退场加速离场。
+     避免把一个时长复制到所有过渡上，也不要在此定义颜色（动效不随主题变化）。 */
+  --motion-fast: 120ms;
+  --motion-base: 220ms;
+  --motion-slow: 320ms;
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
 }
 
 .dark {
@@ -59,6 +67,35 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   transition: background 0.2s, color 0.2s;
+  min-width: 320px;
+}
+
+/* Keyboard users need a high-contrast, unobscured focus indicator. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+:where(button, [role="button"], a) { min-height: 44px; }
+:where(button, [role="button"]):not(.el-button) { min-width: 44px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .modal-mask,
+  .mh-overlay { backdrop-filter: none !important; background: rgba(0, 0, 0, 0.72) !important; }
+}
+
+@media (prefers-contrast: more) {
+  :root { --border: #737373; --border-light: #8a8a8a; }
+  .dark { --border: #bdbdbd; --border-light: #999; }
 }
 
 #app {
@@ -162,6 +199,105 @@ body {
   background: linear-gradient(135deg, rgba(200,57,43,0.15), rgba(200,57,43,0.08));
   border-color: var(--accent);
   transform: translateY(-1px);
+}
+
+/* ---- 封存态：AI 智能导入暂时下线，保留入口以说明状态，而不是让功能凭空消失 ---- */
+/* 封存态必须与可用态一眼可分：去掉渐变与强调色（渐变本身就是「可点击」的暗示），
+   改为中性虚线边框 + 降低对比，并显式声明 not-allowed。 */
+.btn-ai-import.is-shelved {
+  background: var(--bg-sub);
+  /* 用 --text-2 而不是 --text-3：这不是 inert 的死控件，它的文字要告诉用户
+     「有这个功能、即将开放」，必须可读。--text-3 在亮/暗两套主题下分别只有
+     2.6:1 与 2.8:1，低于 4.5:1；--text-2 约为 6.7:1 / 7.2:1。 */
+  color: var(--text-2);
+  border-color: var(--border);
+  border-style: dashed;
+  cursor: not-allowed;
+  gap: 8px;
+}
+/* 原图标是一枚发光渐变点，读作「AI 魔法」；封存态改为低调的描边圆点 */
+.btn-ai-import.is-shelved::before {
+  background: none;
+  border: 1.5px solid var(--border);
+}
+/* 封存态没有可点击预期，因此取消 hover 抬升与变色，否则是在撒谎 */
+.btn-ai-import.is-shelved:hover {
+  background: var(--bg-sub);
+  border-color: var(--border);
+  transform: none;
+}
+/* 但按下仍要有反馈：这不是禁用控件，而是「可聚焦、会解释自己」的控件 */
+.btn-ai-import.is-shelved:active {
+  transform: scale(0.985);
+  transition: transform var(--motion-fast) var(--motion-ease-in);
+}
+.btn-ai-import.is-shelved:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 「敬请期待」徽标。文字必须可见：不能只靠 hover 才出现的 title，
+   否则键盘与触屏用户拿不到这条信息。 */
+.soon-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex: none;
+  padding: 1px 8px 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-hover);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  animation: soonBadgeIn var(--motion-slow) var(--motion-ease-out) 80ms both;
+}
+.soon-badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex: none;
+  animation: soonBadgeBreath 3.2s ease-in-out 1s infinite;
+}
+/* 指针悬停或键盘聚焦到宿主控件时暂停呼吸——持续动效一旦干扰阅读就该让位 */
+.btn-ai-import.is-shelved:hover .soon-badge__dot,
+.btn-ai-import.is-shelved:focus-visible .soon-badge__dot {
+  animation-play-state: paused;
+}
+
+/* 入场：减速到位，幅度克制（2px），只做一次 */
+@keyframes soonBadgeIn {
+  from { opacity: 0; transform: translateY(2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+/* 待机呼吸：只表达「休眠/未启用」，幅度低到不抢注意力 */
+@keyframes soonBadgeBreath {
+  0%, 100% { opacity: 0.45; transform: scale(1); }
+  50%      { opacity: 1;    transform: scale(1.18); }
+}
+
+/* 页面级封存说明条：用在入口页，解释「这里为什么是空的」 */
+.soon-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 24px; /* 不设横向边距：由宿主容器的内边距对齐，便于在两种页面骨架里复用 */
+  padding: 12px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--bg-sub);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.soon-strip code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--text-3);
 }
 
 .tree-wrap {
